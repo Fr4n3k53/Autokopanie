@@ -405,16 +405,21 @@ public class Miner {
         });
     }
 
-    /** Drabinka za plecami: do 3 bloków, od poziomu pod nogami po 2 nad, także gdy postać stoi między kratkami. */
+    /** Drabinka tuż za plecami (do ok. 0,6 bloku), od poziomu pod nogami po 2 nad, także gdy postać stoi między kratkami. */
     private boolean ladderBehind(Direction facing) {
         return get(() -> {
             Vec3 p = player().position();
             Direction back = facing.getOpposite(), side = facing.getClockWise();
             for (double offset : new double[]{-0.3, 0, 0.3}) {
                 BlockPos at = BlockPos.containing(p.x + side.getStepX() * offset, p.y + 0.01, p.z + side.getStepZ() * offset);
-                for (int i = 0; i <= 3; i++)
+                for (int i = 0; i <= 1; i++) {
+                    BlockPos b = at.relative(back, i);
+                    // blok obok liczy się dopiero, gdy postać jest już przy jego ścianie
+                    double dist = Math.abs(back.getStepX() != 0 ? b.getX() + 0.5 - p.x : b.getZ() + 0.5 - p.z) - 0.5;
+                    if (i == 1 && dist > 0.6) continue;
                     for (int h = -1; h <= 2; h++)
-                        if (mc.level.getBlockState(at.relative(back, i).above(h)).is(BlockTags.CLIMBABLE)) return true;
+                        if (mc.level.getBlockState(b.above(h)).is(BlockTags.CLIMBABLE)) return true;
+                }
             }
             return false;
         });
