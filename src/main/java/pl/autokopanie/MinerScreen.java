@@ -30,8 +30,8 @@ public class MinerScreen extends Screen {
         toggle(y + 110, "Nakładka HUD", () -> c.hud, () -> c.hud = !c.hud);
         slider(y, "Głębokość", 1, 30, c.dropDepth, v -> c.dropDepth = v);
         slider(y + 22, "Długość tunelu", 4, 128, c.corridor, v -> c.corridor = v);
-        slider(y + 44, "Pas w bok (ticki)", 20, 300, c.sideTicks, v -> c.sideTicks = v);
-        slider(y + 66, "Pas w przód (ticki)", 20, 300, c.lineTicks, v -> c.lineTicks = v);
+        slider(y + 44, "Maks. pas (bloki)", 4, 64, c.maxLane, v -> c.maxLane = v);
+        slider(y + 66, "Fix co min (0=wył)", 0, 30, c.fixMinutes, v -> c.fixMinutes = v);
         slider(y + 88, "Próg feed/fix %", 10, 90, c.threshold, v -> c.threshold = v);
 
         addRenderableWidget(Button.builder(Component.literal("§aSTART"), b -> {

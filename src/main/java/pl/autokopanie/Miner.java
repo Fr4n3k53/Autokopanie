@@ -38,6 +38,7 @@ public class Miner {
     public volatile String status = "";
     public volatile int gained;
     private long startedAt, lastFeed, lastFix, lastEc;
+    private double minX, maxX, minZ, maxZ; // zajęty obszar w bieżącym etapie
 
     // ---------- sterowanie ----------
     public boolean isRunning() { return thread != null; }
@@ -118,7 +119,7 @@ public class Miner {
     }
 
     private void command(String cmd, int wait) {
-        run(() -> mc.player.connection.sendCommand(cmd));
+        run(() -> mc.player.connection.sendCommand(cmd.startsWith("/") ? cmd.substring(1) : cmd));
         waitTicks(wait);
     }
 
@@ -184,6 +185,7 @@ public class Miner {
     private boolean mine(BlockPos pos) {
         if (!solid(pos)) return true;
         if (lava(pos)) throw new Stop();
+        vitals();
         for (int i = 0; i < 2; i++) { lookAt(pos, 0.34f); waitTicks(1); }
         key(mc.options.keyAttack, true);
         for (int t = 0; t < 120 && solid(pos); t++) {
@@ -259,19 +261,45 @@ public class Miner {
         lastCount = now;
     }
 
-    private boolean hold1(KeyMapping k, int ticks) {
-        key(k, true);
-        for (int i = 0; i < ticks && !depleted; i++) {
+    // ---------- limit obszaru ----------
+    private void resetBox() {
+        Vec3 p = get(() -> player().position());
+        minX = maxX = p.x;
+        minZ = maxZ = p.z;
+    }
+
+    /** true, gdy kolejny krok w kierunku (dx, dz) rozszerzyłby obszar ponad limit bloków. */
+    private boolean atLimit(int dx, int dz) {
+        Vec3 p = get(() -> player().position());
+        minX = Math.min(minX, p.x);
+        maxX = Math.max(maxX, p.x);
+        minZ = Math.min(minZ, p.z);
+        maxZ = Math.max(maxZ, p.z);
+        double span = AutoKopanie.config.maxLane - 1.3; // zapas na pęd postaci
+        if (dx > 0) return p.x - minX >= span;
+        if (dx < 0) return maxX - p.x >= span;
+        if (dz > 0) return p.z - minZ >= span;
+        return maxZ - p.z >= span;
+    }
+
+    /** Jeden pas: kończy się na limicie bloków, przy zablokowaniu albo po 30 s. */
+    private void lane(KeyMapping k, int dx, float yaw, float pitch, boolean stopWhenDepleted) {
+        Vec3 last = get(() -> player().position());
+        for (int i = 0, stuck = 0; i < 600 && stuck < 20; i++) {
+            if (atLimit(dx, 0)) break;
             vitals();
             if (i % 10 == 0) storeIfFull();
+            key(mc.options.keyAttack, true);
             key(k, true);
-            turn(180, 15, 1);
+            turn(yaw, pitch, 1);
             trackGain();
-            if (tick - lastGain >= 18) depleted = true; // 900 ms bez przyrostu
+            if (stopWhenDepleted && tick - lastGain >= 18) { depleted = true; break; }
             waitTicks(1);
+            Vec3 now = get(() -> player().position());
+            stuck = Math.abs(now.x - last.x) < 0.02 ? stuck + 1 : 0;
+            last = now;
         }
         key(k, false);
-        return !depleted;
     }
 
     private void macro1() {
@@ -282,8 +310,12 @@ public class Miner {
         warmup();
         lastCount = count();
         lastGain = tick;
+        resetBox();
+        // yaw 180: "lewo" to zachód (-X), "prawo" to wschód (+X), "przód" to -Z
         KeyMapping side = mc.options.keyLeft;
-        while (hold1(side, AutoKopanie.config.sideTicks)) {
+        while (true) {
+            lane(side, side == mc.options.keyLeft ? -1 : 1, 180, 15, true);
+            if (depleted || atLimit(0, -1)) break;
             key(mc.options.keyUp, true);
             waitTicks(6);
             key(mc.options.keyUp, false);
@@ -293,18 +325,19 @@ public class Miner {
         }
         status = "Idę do rogu";
         releaseKeys0();
-        walkUntilWall(180);
-        walkUntilWall(90);
+        walkUntilWall(180, 0, -1);
+        walkUntilWall(90, -1, 0);
     }
 
     private void releaseKeys0() { run(this::releaseKeys); }
 
-    private void walkUntilWall(float yaw) {
+    private void walkUntilWall(float yaw, int dx, int dz) {
         turn(yaw, 0, 1);
         waitTicks(2);
+        resetBox();
         key(mc.options.keyUp, true);
         Vec3 last = get(() -> player().position());
-        for (int i = 0, stuck = 0; i < 200 && stuck < 8; i++) {
+        for (int i = 0, stuck = 0; i < 200 && stuck < 8 && !atLimit(dx, dz); i++) {
             turn(yaw, 0, 1);
             waitTicks(1);
             Vec3 now = get(() -> player().position());
@@ -321,29 +354,24 @@ public class Miner {
         turn(-90, -90, 1);
         warmup();
         lastCount = count();
+        resetBox();
+        // yaw -90: "przód" to wschód (+X), "prawo" to +Z
         KeyMapping k = mc.options.keyUp;
+        int sideDir = 1;
         while (true) {
-            key(k, true);
-            for (int i = 0; i < AutoKopanie.config.lineTicks; i++) {
-                vitals();
-                if (i % 10 == 0) storeIfFull();
-                key(k, true);
-                turn(-90, -90, 1);
-                trackGain();
-                waitTicks(1);
-            }
-            key(k, false);
-            stepRight();
+            lane(k, k == mc.options.keyUp ? 1 : -1, -90, -90, false);
+            if (atLimit(0, sideDir)) sideDir = -sideDir; // koniec obszaru: wracamy pasami
+            stepSide(sideDir);
             k = k == mc.options.keyUp ? mc.options.keyDown : mc.options.keyUp;
         }
     }
 
-    private void stepRight() {
-        // przy yaw -90 "prawo" to +Z
-        double target = feet().getZ() + 1.5;
-        key(mc.options.keyRight, true);
-        for (int i = 0; i < 6 && get(() -> player().getZ()) < target - 0.5; i++) waitTicks(1);
-        key(mc.options.keyRight, false);
+    private void stepSide(int dir) {
+        double target = feet().getZ() + 0.5 + dir;
+        KeyMapping go = dir > 0 ? mc.options.keyRight : mc.options.keyLeft;
+        key(go, true);
+        for (int i = 0; i < 6 && (target - get(() -> player().getZ())) * dir > 0.5; i++) waitTicks(1);
+        key(go, false);
         for (int i = 0; i < 4; i++) {
             double off = target - get(() -> player().getZ());
             if (Math.abs(off) <= 0.16) break;
@@ -356,19 +384,28 @@ public class Miner {
     }
 
     // ---------- głód i kilof ----------
+    private boolean needsRepair(ItemStack s, double limit) {
+        return s.isDamageableItem() && s.getMaxDamage() - s.getDamageValue() < s.getMaxDamage() * limit;
+    }
+
     private void vitals() {
         Config c = AutoKopanie.config;
         double limit = c.threshold / 100.0;
         boolean feed = c.feed && tick - lastFeed >= 100
                 && get(() -> player().getFoodData().getFoodLevel()) / 20.0 < limit;
-        boolean fix = c.fix && tick - lastFix >= 100 && get(() -> player().getInventory().getNonEquipmentItems()
-                .stream().anyMatch(s -> s.is(ItemTags.PICKAXES) && s.isDamageableItem()
-                        && (s.getMaxDamage() - s.getDamageValue()) < s.getMaxDamage() * limit));
+        boolean timer = c.fixMinutes > 0 && tick - lastFix >= c.fixMinutes * 1200L;
+        boolean worn = tick - lastFix >= 100 && get(() ->
+                needsRepair(player().getMainHandItem(), limit) || needsRepair(player().getOffhandItem(), limit)
+                || player().getInventory().getNonEquipmentItems().stream()
+                        .anyMatch(s -> s.is(ItemTags.PICKAXES) && needsRepair(s, limit)));
+        boolean fix = c.fix && (timer || worn);
         if (!feed && !fix) return;
+        boolean attacking = held.contains(mc.options.keyAttack);
         key(mc.options.keyAttack, false);
-        if (feed) { lastFeed = tick; command(c.cmdFeed, 6); }
-        if (fix) { lastFix = tick; command(c.cmdFix, 6); }
-        warmup();
+        waitTicks(2);
+        if (feed) { lastFeed = tick; command(c.cmdFeed, 10); }
+        if (fix) { lastFix = tick; say("Naprawiam: /" + c.cmdFix); command(c.cmdFix, 10); }
+        if (attacking) warmup();
         lastGain = tick;
     }
 
