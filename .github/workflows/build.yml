@@ -1,0 +1,27 @@
+name: Build Mod
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - run: chmod +x gradlew && ./gradlew build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: autokopanie-jar
+          path: build/libs/*-sources.jar
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: autokopanie-mod
+          path: |
+            build/libs/*.jar
+            !build/libs/*-sources.jar
+            !build/libs/*-dev.jar
