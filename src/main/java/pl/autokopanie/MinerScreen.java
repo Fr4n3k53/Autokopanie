@@ -60,7 +60,7 @@ public class MinerScreen extends Screen {
             slider(x1, y + 22, "Długość tunelu", 4, 128, c.corridor, v -> c.corridor = v);
             slider(x1, y + 44, "Maks. pas (bloki)", 4, 64, c.maxLane, v -> c.maxLane = v);
             slider(x1, y + 66, "Skok pasa etap 2", 1, 3, c.laneWidth, v -> c.laneWidth = v);
-            slider(x2, y, "Bez złota: ms", 250, 3000, c.noGainMs, v -> c.noGainMs = v);
+            slider(x2, y, "Brak " + Sector.current().name() + " ms", 250, 3000, c.noGainMs, v -> c.noGainMs = v);
             slider(x2, y + 22, "Rozgrzewka (ticki)", 0, 60, c.warmupTicks, v -> c.warmupTicks = v);
             slider(x2, y + 44, "Krok w przód (ticki)", 1, 20, c.stepTicks, v -> c.stepTicks = v);
             slider(x2, y + 66, "Przerwa po kroku", 0, 20, c.settleTicks, v -> c.settleTicks = v);
