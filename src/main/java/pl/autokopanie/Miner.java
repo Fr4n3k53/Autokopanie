@@ -538,9 +538,10 @@ public class Miner {
                 m = waitContainer(30);
             }
             if (m != null) {
-                int playerStart = get(() -> m.slots.size()) - 36;
+                AbstractContainerMenu menu = m;
+                int playerStart = get(() -> menu.slots.size()) - 36;
                 int before = count();
-                quickMove(m, playerStart, playerStart + 36);
+                quickMove(menu, playerStart, playerStart + 36);
                 if (count() < before) triedEc = false;
                 close();
             }
