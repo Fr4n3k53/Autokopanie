@@ -16,7 +16,7 @@ import java.util.function.IntConsumer;
 
 public class MinerScreen extends Screen {
     private static final int W = 320, H = 224;
-    private static final String[] TABS = {"Kopanie", "Automaty", "Komendy"};
+    private static final String[] TABS = {"Kopanie", "Trasa", "Skrzynie", "Komendy", "Wygląd"};
     private static final String[] CORNERS = {"lewy górny", "prawy górny", "lewy dolny", "prawy dolny"};
     private static int tab;
     private final List<String[]> labels = new ArrayList<>(); // {tekst, x, y}
@@ -38,42 +38,49 @@ public class MinerScreen extends Screen {
             Button t = Button.builder(Component.literal(TABS[i]), x -> {
                 tab = n;
                 rebuildWidgets();
-            }).bounds(left + 10 + i * 101, top + 30, 98, 18).build();
+            }).bounds(left + 10 + i * 61, top + 30, 58, 18).build();
             t.active = i != tab;
             addRenderableWidget(t);
         }
-        int y = top + 68;
+        int x1 = left + 10, x2 = left + 163, y = top + 68;
         if (tab == 0) {
-            toggle(left + 10, y, "Zejście + tunel", () -> c.tunnel, () -> c.tunnel = !c.tunnel);
-            toggle(left + 10, y + 24, "Nakładka HUD", () -> c.hud, () -> c.hud = !c.hud);
-            addRenderableWidget(Button.builder(Component.literal("HUD: " + CORNERS[c.hudCorner & 3]), x -> {
-                c.hudCorner = (c.hudCorner + 1) & 3;
-                x.setMessage(Component.literal("HUD: " + CORNERS[c.hudCorner]));
-            }).bounds(left + 10, y + 48, 147, 20).build());
-            addRenderableWidget(Button.builder(Component.literal("Motyw: " + Hud.THEMES[c.theme & 3]), x -> {
-                c.theme = (c.theme + 1) & 3;
-                x.setMessage(Component.literal("Motyw: " + Hud.THEMES[c.theme]));
-            }).bounds(left + 10, y + 72, 147, 20).build());
-            slider(y, "Głębokość", 1, 30, c.dropDepth, v -> c.dropDepth = v);
-            slider(y + 24, "Długość tunelu", 4, 128, c.corridor, v -> c.corridor = v);
-            slider(y + 48, "Maks. pas (bloki)", 4, 64, c.maxLane, v -> c.maxLane = v);
+            toggle(x1, y, "Zejście + tunel", () -> c.tunnel, () -> c.tunnel = !c.tunnel);
+            toggle(x1, y + 22, "Etap 1 (w bok)", () -> c.phase1, () -> c.phase1 = !c.phase1);
+            toggle(x1, y + 44, "Etap 2 (w górę)", () -> c.phase2, () -> c.phase2 = !c.phase2);
+            toggle(x1, y + 66, "Kucanie w zejściu", () -> c.sneak, () -> c.sneak = !c.sneak);
+            toggle(x1, y + 88, "Start w prawo", () -> c.startRight, () -> c.startRight = !c.startRight);
+            slider(x2, y, "Stop po min (0=wył)", 0, 240, c.stopMinutes, v -> c.stopMinutes = v);
+            slider(x2, y + 22, "Stop po szt. (0=wył)", 0, 5000, c.stopItems, v -> c.stopItems = v);
+            slider(x2, y + 44, "Stop: kilof % (0=wył)", 0, 50, c.stopDurability, v -> c.stopDurability = v);
         } else if (tab == 1) {
-            toggle(left + 10, y, "Auto Ender Chest", () -> c.enderChest, () -> c.enderChest = !c.enderChest);
-            toggle(left + 10, y + 24, "Rozładunek do skrzyń", () -> c.unload, () -> c.unload = !c.unload);
-            toggle(left + 10, y + 48, "Auto /feed", () -> c.feed, () -> c.feed = !c.feed);
-            toggle(left + 10, y + 72, "Auto /fix all", () -> c.fix, () -> c.fix = !c.fix);
-            slider(y, "Fix co min (0=wył)", 0, 30, c.fixMinutes, v -> c.fixMinutes = v);
-            slider(y + 24, "Próg feed/fix %", 10, 90, c.threshold, v -> c.threshold = v);
-        } else {
+            slider(x1, y, "Głębokość", 1, 30, c.dropDepth, v -> c.dropDepth = v);
+            slider(x1, y + 22, "Długość tunelu", 4, 128, c.corridor, v -> c.corridor = v);
+            slider(x1, y + 44, "Maks. pas (bloki)", 4, 64, c.maxLane, v -> c.maxLane = v);
+            slider(x1, y + 66, "Skok pasa etap 2", 1, 3, c.laneWidth, v -> c.laneWidth = v);
+            slider(x2, y, "Bez złota: ms", 250, 3000, c.noGainMs, v -> c.noGainMs = v);
+            slider(x2, y + 22, "Rozgrzewka (ticki)", 0, 60, c.warmupTicks, v -> c.warmupTicks = v);
+            slider(x2, y + 44, "Krok w przód (ticki)", 1, 20, c.stepTicks, v -> c.stepTicks = v);
+            slider(x2, y + 66, "Przerwa po kroku", 0, 20, c.settleTicks, v -> c.settleTicks = v);
+        } else if (tab == 2) {
+            toggle(x1, y, "Auto Ender Chest", () -> c.enderChest, () -> c.enderChest = !c.enderChest);
+            toggle(x1, y + 22, "Rozładunek", () -> c.unload, () -> c.unload = !c.unload);
+            slider(x2, y, "Zasięg szukania", 4, 24, c.unloadRadius, v -> c.unloadRadius = v);
+            slider(x2, y + 22, "Cooldown skrzyni min", 1, 30, c.chestCooldownMin, v -> c.chestCooldownMin = v);
+        } else if (tab == 3) {
             field(0, 0, "Ender chest", c.cmdEc, v -> c.cmdEc = v);
             field(1, 0, "Na działkę", c.cmdPlot, v -> c.cmdPlot = v);
             field(0, 1, "Zapis domu", c.cmdSetHome, v -> c.cmdSetHome = v);
             field(1, 1, "Powrót", c.cmdHome, v -> c.cmdHome = v);
             field(0, 2, "Usunięcie domu", c.cmdDelHome, v -> c.cmdDelHome = v);
-            field(1, 2, "Naprawa", c.cmdFix, v -> c.cmdFix = v);
-            field(0, 3, "Jedzenie", c.cmdFeed, v -> c.cmdFeed = v);
-            field(1, 3, "Przedmiot (ID)", c.item, v -> c.item = v);
-            field(0, 4, "Skrzynia (ID)", c.chestBlock, v -> c.chestBlock = v);
+            field(0, 3, "Przedmiot (ID)", c.item, v -> c.item = v);
+            field(1, 3, "Skrzynia (ID)", c.chestBlock, v -> c.chestBlock = v);
+        } else {
+            toggle(x1, y, "Nakładka HUD", () -> c.hud, () -> c.hud = !c.hud);
+            toggle(x1, y + 22, "Wykres", () -> c.graph, () -> c.graph = !c.graph);
+            toggle(x1, y + 44, "Powiadomienia", () -> c.notices, () -> c.notices = !c.notices);
+            toggle(x1, y + 66, "Dźwięki", () -> c.sounds, () -> c.sounds = !c.sounds);
+            cycle(x2, y, "HUD", CORNERS, c.hudCorner, v -> c.hudCorner = v);
+            cycle(x2, y + 22, "Motyw", Hud.THEMES, c.theme, v -> c.theme = v);
         }
 
         addRenderableWidget(Button.builder(Component.literal("§aSTART"), b -> {
@@ -93,6 +100,15 @@ public class MinerScreen extends Screen {
         }).bounds(x, y, 147, 20).build());
     }
 
+    private void cycle(int x, int y, String name, String[] values, int start, IntConsumer set) {
+        int[] i = {Math.floorMod(start, values.length)};
+        addRenderableWidget(Button.builder(Component.literal(name + ": " + values[i[0]]), b -> {
+            i[0] = (i[0] + 1) % values.length;
+            set.accept(i[0]);
+            b.setMessage(Component.literal(name + ": " + values[i[0]]));
+        }).bounds(x, y, 147, 20).build());
+    }
+
     private void field(int col, int row, String name, String value, Consumer<String> set) {
         int x = left + 10 + col * 153, y = top + 52 + row * 27;
         labels.add(new String[]{name, String.valueOf(x), String.valueOf(y)});
@@ -107,9 +123,9 @@ public class MinerScreen extends Screen {
         return Component.literal(name + ": " + (on ? "§aTAK" : "§cNIE"));
     }
 
-    private void slider(int y, String name, int min, int max, int start, IntConsumer set) {
+    private void slider(int x, int y, String name, int min, int max, int start, IntConsumer set) {
         double initial = Math.clamp((start - min) / (double) (max - min), 0.0, 1.0);
-        addRenderableWidget(new AbstractSliderButton(left + 163, y, 147, 20, Component.literal(name + ": " + start), initial) {
+        addRenderableWidget(new AbstractSliderButton(x, y, 147, 20, Component.literal(name + ": " + start), initial) {
             private int get() {
                 return (int) Math.round(min + value * (max - min));
             }
@@ -156,7 +172,7 @@ public class MinerScreen extends Screen {
         g.centeredText(font, "A U T O K O P A N I E", width / 2, top + 9, Hud.accent());
         for (String[] l : labels)
             g.text(font, l[0], Integer.parseInt(l[1]), Integer.parseInt(l[2]), 0xFFAAAAAA);
-        if (tab != 2) {
+        if (tab != 3) {
         String state = !m.isRunning() ? "§7Wyłączone" : (m.paused ? "§ePauza" : "§a" + m.status);
         g.text(font, "Status: " + state, left + 10, top + 53, 0xFFFFFFFF);
         if (m.isRunning()) {

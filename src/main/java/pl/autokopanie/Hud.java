@@ -43,7 +43,7 @@ public final class Hud {
         Font font = mc.font;
         long now = System.currentTimeMillis();
 
-        if (now < m.noticeUntil) {
+        if (c.notices && now < m.noticeUntil) {
             int w = font.width(m.notice) + 24, x = (g.guiWidth() - w) / 2;
             card(g, x, 24, w, 22);
             g.centeredText(font, m.notice, g.guiWidth() / 2, 32, 0xFFFFFFFF);
@@ -52,7 +52,7 @@ public final class Hud {
         boolean summary = !m.isRunning() && now < m.summaryUntil;
         if (!m.isRunning() && !summary) return;
 
-        int w = 196, h = summary ? 66 : 132;
+        int w = 196, h = summary ? 66 : c.graph ? 108 : 80;
         int x = c.hudCorner % 2 == 0 ? 5 : g.guiWidth() - w - 5;
         int y = c.hudCorner < 2 ? 5 : g.guiHeight() - h - 6;
         card(g, x, y, w, h);
@@ -64,7 +64,7 @@ public final class Hud {
         g.text(font, m.gained + " szt.", x + 26, y + 29, 0xFFFFFFFF);
         String rate = m.perHour() + "/h";
         g.text(font, rate, x + w - 7 - font.width(rate), y + 29, accent());
-        String counters = "Naprawy: " + m.fixes + "   Rozładunki: " + m.unloads;
+        String counters = "Rozładunki: " + m.unloads;
         if (summary) {
             g.text(font, counters, x + 7, y + 48, 0xFF9A9AA8);
             return;
@@ -75,19 +75,17 @@ public final class Hud {
         else g.text(font, counters, x + 7, y + 56, 0xFF9A9AA8);
         ItemStack tool = mc.player.getMainHandItem();
         float dur = tool.isDamageableItem() ? 1f - tool.getDamageValue() / (float) tool.getMaxDamage() : 0;
-        float food = mc.player.getFoodData().getFoodLevel() / 20f;
         bar(g, font, x + 7, y + 68, "Kilof", dur, health(dur));
-        bar(g, font, x + 7, y + 80, "Głód", food, health(food));
+        if (!c.graph) return;
 
         // wykres: przyrost w kolejnych 10-sekundowych przedziałach (ostatnie 5 minut)
         int[] data = m.history();
         int max = 1;
         for (int v : data) max = Math.max(max, v);
-        g.fill(x + 7, y + 94, x + w - 9, y + 120, 0xFF1B1B23);
+        g.fill(x + 7, y + 80, x + w - 9, y + 104, 0xFF1B1B23);
         for (int i = 0; i < data.length; i++) {
-            int bh = Math.round(24f * data[i] / max);
-            g.fill(x + 7 + i * 6, y + 119 - bh, x + 12 + i * 6, y + 119, accent());
+            int bh = Math.round(22f * data[i] / max);
+            g.fill(x + 7 + i * 6, y + 103 - bh, x + 12 + i * 6, y + 103, accent());
         }
-        g.text(font, "K stop · P pauza · RShift panel", x + 7, y + 122, 0xFF6E6E7A);
     }
 }

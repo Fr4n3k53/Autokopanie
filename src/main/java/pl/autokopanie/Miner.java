@@ -10,7 +10,6 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.tags.FluidTags;
-import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
@@ -40,14 +39,14 @@ public class Miner {
     public volatile String status = "";
     public volatile int gained;
     private volatile long endTick;
-    private long startTick, lastFeed, lastFix, lastEc, lastCommand;
+    private long startTick, lastEc;
     private double minX, maxX, minZ, maxZ; // zajęty obszar w bieżącym etapie
 
     // ---------- dane dla nakładki ----------
     public volatile String notice = "";
     public volatile long noticeUntil, summaryUntil;
     public volatile float progress = -1;
-    public volatile int fixes, unloads;
+    public volatile int unloads;
     private final int[] history = new int[30];
     private volatile long historySlot;
 
@@ -76,7 +75,7 @@ public class Miner {
     private void notice(String text) {
         notice = text;
         noticeUntil = System.currentTimeMillis() + 4000;
-        mc.execute(() -> mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_PLING, 1.0f)));
+        if (AutoKopanie.config.sounds) mc.execute(() -> mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_PLING, 1.0f)));
     }
 
     // ---------- sterowanie ----------
@@ -94,11 +93,11 @@ public class Miner {
         paused = false;
         gained = 0;
         startTick = tick;
-        fixes = unloads = 0;
+        unloads = 0;
         progress = -1;
         summaryUntil = 0;
         synchronized (history) { Arrays.fill(history, 0); historySlot = 0; }
-        lastFeed = lastFix = lastEc = lastCommand = -100_000;
+        lastEc = -100_000;
         Thread t = new Thread(this::script, "autokopanie");
         t.setDaemon(true);
         thread = t;
@@ -215,8 +214,8 @@ public class Miner {
     private void script() {
         try {
             if (AutoKopanie.config.tunnel) tunnel();
-            macro1();
-            macro2();
+            if (AutoKopanie.config.phase1) macro1();
+            if (AutoKopanie.config.phase2) macro2();
         } catch (Stop ignored) {
         } catch (Exception e) {
             e.printStackTrace();
@@ -237,7 +236,7 @@ public class Miner {
     private boolean mine(BlockPos pos) {
         if (!solid(pos)) return true;
         if (lava(pos)) throw new Stop();
-        vitals();
+        checkStops();
         for (int i = 0; i < 2; i++) { lookAt(pos, 0.34f); waitTicks(1); }
         key(mc.options.keyAttack, true);
         for (int t = 0; t < 120 && solid(pos); t++) {
@@ -258,7 +257,7 @@ public class Miner {
         status = "Zejście";
         BlockPos start = feet();
         int goal = start.getY() - c.dropDepth;
-        key(mc.options.keyShift, true);
+        key(mc.options.keyShift, c.sneak);
         for (int guard = 0; guard < c.dropDepth * 4 && feet().getY() > goal; guard++) {
             BlockPos below = new BlockPos(start.getX(), feet().getY() - 1, start.getZ());
             if (lava(below)) throw new Stop();
@@ -306,7 +305,7 @@ public class Miner {
 
     private void warmup() {
         key(mc.options.keyAttack, true);
-        waitTicks(30);
+        waitTicks(AutoKopanie.config.warmupTicks);
     }
 
     private void trackGain() {
@@ -341,13 +340,13 @@ public class Miner {
         Vec3 last = get(() -> player().position());
         for (int i = 0, stuck = 0; i < 600 && stuck < 20; i++) {
             if (atLimit(dx, 0)) break;
-            vitals();
+            checkStops();
             if (i % 10 == 0) storeIfFull();
             key(mc.options.keyAttack, true);
             key(k, true);
             turn(yaw, pitch, 1);
             trackGain();
-            if (stopWhenDepleted && tick - lastGain >= 15) { depleted = true; break; }
+            if (stopWhenDepleted && tick - lastGain >= AutoKopanie.config.noGainMs / 50) { depleted = true; break; }
             waitTicks(1);
             Vec3 now = get(() -> player().position());
             stuck = Math.abs(now.x - last.x) < 0.02 ? stuck + 1 : 0;
@@ -367,14 +366,14 @@ public class Miner {
         lastGain = tick;
         resetBox();
         // yaw 180: "lewo" to zachód (-X), "prawo" to wschód (+X), "przód" to -Z
-        KeyMapping side = mc.options.keyLeft;
+        KeyMapping side = AutoKopanie.config.startRight ? mc.options.keyRight : mc.options.keyLeft;
         while (true) {
             lane(side, side == mc.options.keyLeft ? -1 : 1, 180, 15, true);
             if (depleted || atLimit(0, -1)) break;
             key(mc.options.keyUp, true);
-            waitTicks(6);
+            waitTicks(AutoKopanie.config.stepTicks);
             key(mc.options.keyUp, false);
-            waitTicks(4);
+            waitTicks(AutoKopanie.config.settleTicks);
             lastGain = tick;
             side = side == mc.options.keyLeft ? mc.options.keyRight : mc.options.keyLeft;
         }
@@ -422,10 +421,11 @@ public class Miner {
     }
 
     private void stepSide(int dir) {
-        double target = feet().getZ() + 0.5 + dir;
+        int width = AutoKopanie.config.laneWidth;
+        double target = feet().getZ() + 0.5 + dir * width;
         KeyMapping go = dir > 0 ? mc.options.keyRight : mc.options.keyLeft;
         key(go, true);
-        for (int i = 0; i < 6 && (target - get(() -> player().getZ())) * dir > 0.5; i++) waitTicks(1);
+        for (int i = 0; i < 6 * width && (target - get(() -> player().getZ())) * dir > 0.5; i++) waitTicks(1);
         key(go, false);
         for (int i = 0; i < 4; i++) {
             double off = target - get(() -> player().getZ());
@@ -438,34 +438,20 @@ public class Miner {
         }
     }
 
-    // ---------- głód i kilof ----------
-    private boolean needsRepair(ItemStack s, double limit) {
-        return s.isDamageableItem() && s.getMaxDamage() - s.getDamageValue() < s.getMaxDamage() * limit;
-    }
-
-    /** Komendy lecą bez puszczania klawiszy, więc kopanie się nie przerywa. */
-    private void vitals() {
-        if (tick - lastCommand < 10) return;
+    // ---------- warunki zatrzymania ----------
+    private void checkStops() {
         Config c = AutoKopanie.config;
-        double limit = c.threshold / 100.0;
-        if (c.feed && tick - lastFeed >= 200
-                && get(() -> player().getFoodData().getFoodLevel()) / 20.0 < limit) {
-            lastFeed = lastCommand = tick;
-            command(c.cmdFeed, 0);
-            return;
-        }
-        if (!c.fix) return;
-        boolean timer = c.fixMinutes > 0 && tick - lastFix >= c.fixMinutes * 1200L;
-        // gdy naprawa nie działa (np. cooldown serwera), ponawiamy dopiero po 30 s
-        boolean worn = tick - lastFix >= 600 && get(() ->
-                needsRepair(player().getMainHandItem(), limit) || needsRepair(player().getOffhandItem(), limit)
-                || player().getInventory().getNonEquipmentItems().stream()
-                        .anyMatch(s -> s.is(ItemTags.PICKAXES) && needsRepair(s, limit)));
-        if (!timer && !worn) return;
-        lastFix = lastCommand = tick;
-        fixes++;
-        say("Naprawiam: /" + c.cmdFix);
-        command(c.cmdFix, 0);
+        String reason = null;
+        if (c.stopMinutes > 0 && tick - startTick >= c.stopMinutes * 1200L) reason = "Minął ustawiony czas";
+        else if (c.stopItems > 0 && gained >= c.stopItems) reason = "Zebrano ustawioną ilość";
+        else if (c.stopDurability > 0 && get(() -> {
+            ItemStack s = player().getMainHandItem();
+            return s.isDamageableItem() && (s.getMaxDamage() - s.getDamageValue()) * 100 < s.getMaxDamage() * c.stopDurability;
+        })) reason = "Kilof prawie zniszczony";
+        if (reason == null) return;
+        say(reason);
+        notice("§e" + reason);
+        throw new Stop();
     }
 
     // ---------- ekwipunek, ender chest, skrzynie ----------
@@ -554,8 +540,9 @@ public class Miner {
     private List<BlockPos> findChests() {
         return get(() -> {
             BlockPos o = player().blockPosition();
+            int r = AutoKopanie.config.unloadRadius;
             List<BlockPos> found = new ArrayList<>();
-            for (BlockPos p : BlockPos.betweenClosed(o.offset(-10, 0, -10), o.offset(10, 3, 10))) {
+            for (BlockPos p : BlockPos.betweenClosed(o.offset(-r, 0, -r), o.offset(r, 3, r))) {
                 String id = BuiltInRegistries.BLOCK.getKey(mc.level.getBlockState(p).getBlock()).toString();
                 if (id.equals(AutoKopanie.config.chestBlock)) found.add(p.immutable());
             }
@@ -572,7 +559,7 @@ public class Miner {
         int opens = 0;
         for (BlockPos chest : chests) {
             if (opens >= 120) break;
-            if (System.currentTimeMillis() - cooldowns.getOrDefault(chest, 0L) < 600_000) continue;
+            if (System.currentTimeMillis() - cooldowns.getOrDefault(chest, 0L) < chestCooldown()) continue;
             if (count() == 0) {
                 if (triedEc || !pullFromEnderChest()) break;
                 triedEc = true;
@@ -581,7 +568,7 @@ public class Miner {
             if (!goToChest(chest)) {
                 say("Nie mogę dojść do skrzyni " + chest.toShortString() + ", pomijam");
                 notice("§eSkrzynia niedostępna, pomijam");
-                cooldowns.put(chest, System.currentTimeMillis() - 540_000); // ponów za minutę
+                cooldowns.put(chest, System.currentTimeMillis() - chestCooldown() + 60_000); // ponów za minutę
                 continue;
             }
             for (int i = 0; i < 7; i++) { lookAt(chest, 0.3f); waitTicks(1); }
@@ -600,11 +587,13 @@ public class Miner {
                 close();
             }
             // cooldown także dla sąsiednich połówek podwójnej skrzyni
-            long now = System.currentTimeMillis() - (m == null ? 540_000 : 0); // nieotwartą ponów za minutę
+            long now = System.currentTimeMillis() - (m == null ? chestCooldown() - 60_000 : 0); // nieotwartą ponów za minutę
             cooldowns.put(chest, now);
             for (Direction d : Direction.values()) cooldowns.put(chest.relative(d), now);
         }
     }
+
+    private long chestCooldown() { return AutoKopanie.config.chestCooldownMin * 60_000L; }
 
     private boolean pullFromEnderChest() {
         command(AutoKopanie.config.cmdEc, 0);
