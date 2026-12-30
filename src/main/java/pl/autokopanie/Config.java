@@ -37,6 +37,39 @@ public class Config {
         return c;
     }
 
+    private static Path profile(int n) {
+        return FabricLoader.getInstance().getConfigDir().resolve("autokopanie-profil-" + n + ".json");
+    }
+
+    public void saveProfile(int n) {
+        try {
+            Files.writeString(profile(n), GSON.toJson(this));
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    private static Config read(Path path) {
+        try {
+            return GSON.fromJson(Files.readString(path), Config.class);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static boolean loadProfile(int n) {
+        Config c = read(profile(n));
+        if (c == null) return false;
+        AutoKopanie.config = c;
+        c.save();
+        return true;
+    }
+
+    public static String profileInfo(int n) {
+        Config c = read(profile(n));
+        return c == null ? "pusty" : "sektor " + c.sector;
+    }
+
     public void save() {
         try {
             Files.writeString(file(), GSON.toJson(this));

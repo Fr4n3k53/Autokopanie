@@ -33,6 +33,7 @@ public class Miner {
     private final Set<KeyMapping> held = ConcurrentHashMap.newKeySet();
     private final Map<BlockPos, Long> cooldowns = new HashMap<>();
     private volatile Thread thread;
+    private String sessionSector = "";
     private volatile Set<String> targets = Set.of(); // ustalane przy starcie
     private volatile boolean stopping;
     private volatile long tick; // nie rośnie podczas pauzy
@@ -95,6 +96,7 @@ public class Miner {
         gained = 0;
         startTick = tick;
         targets = Sector.current().dropSet();
+        sessionSector = Sector.current().key();
         unloads = 0;
         progress = -1;
         summaryUntil = 0;
@@ -227,6 +229,7 @@ public class Miner {
                 releaseKeys();
                 endTick = tick;
                 thread = null;
+                Stats.add(sessionSector, gained, (endTick - startTick) / 20);
                 summaryUntil = System.currentTimeMillis() + 10_000;
                 if (System.currentTimeMillis() >= noticeUntil) notice("AutoKopanie zatrzymane");
                 say("Wyłączone");

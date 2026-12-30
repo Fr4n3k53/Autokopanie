@@ -52,7 +52,7 @@ public final class Hud {
         boolean summary = !m.isRunning() && now < m.summaryUntil;
         if (!m.isRunning() && !summary) return;
 
-        int w = 196, h = summary ? 66 : c.graph ? 132 : 104;
+        int w = 196, h = summary ? 66 : c.graph ? 144 : 116;
         int x = c.hudCorner % 2 == 0 ? 5 : g.guiWidth() - w - 5;
         int y = c.hudCorner < 2 ? 5 : g.guiHeight() - h - 6;
         card(g, x, y, w, h);
@@ -73,10 +73,13 @@ public final class Hud {
 
         g.text(font, m.paused ? "⏸ PAUZA" : "▶ " + m.status, x + 7, y + 44, m.paused ? 0xFFFFB020 : 0xFFFFFFFF);
         if (m.progress >= 0) bar(g, font, x + 7, y + 56, "Etap", m.progress, accent());
+        else if (c.stopItems > 0) bar(g, font, x + 7, y + 56, "Cel", m.gained / (float) c.stopItems, accent());
         else g.text(font, counters, x + 7, y + 56, 0xFF9A9AA8);
         ItemStack tool = mc.player.getMainHandItem();
         float dur = tool.isDamageableItem() ? 1f - tool.getDamageValue() / (float) tool.getMaxDamage() : 0;
         bar(g, font, x + 7, y + 68, "Kilof", dur, health(dur));
+        float used = mc.player.getInventory().getNonEquipmentItems().stream().filter(s -> !s.isEmpty()).count() / 36f;
+        bar(g, font, x + 7, y + 80, "Ekw.", used, health(1 - used));
         String keys = "[" + AutoKopanie.toggleKey() + "] start/stop  [" + AutoKopanie.pauseKey() + "] pauza";
         g.text(font, keys, x + 7, y + h - 22, 0xFF8A8A96);
         g.text(font, "[" + AutoKopanie.guiKey() + "] panel", x + 7, y + h - 11, 0xFF8A8A96);
@@ -86,10 +89,10 @@ public final class Hud {
         int[] data = m.history();
         int max = 1;
         for (int v : data) max = Math.max(max, v);
-        g.fill(x + 7, y + 80, x + w - 9, y + 104, 0xFF1B1B23);
+        g.fill(x + 7, y + 92, x + w - 9, y + 116, 0xFF1B1B23);
         for (int i = 0; i < data.length; i++) {
             int bh = Math.round(22f * data[i] / max);
-            g.fill(x + 7 + i * 6, y + 103 - bh, x + 12 + i * 6, y + 103, accent());
+            g.fill(x + 7 + i * 6, y + 115 - bh, x + 12 + i * 6, y + 115, accent());
         }
     }
 }

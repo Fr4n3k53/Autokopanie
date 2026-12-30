@@ -9,20 +9,27 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 public class MinerScreen extends Screen {
-    private static final int W = 320, H = 240;
-    private static final String[] TABS = {"Sektor", "Kopanie", "Trasa", "Skrzynie", "Komendy", "Wygląd"};
+    private static final int H = 236, SIDE = 84;
+    private static final String[] TABS = {"Sektor", "Kopanie", "Trasa", "Skrzynie", "Komendy", "Wygląd", "Profile", "Statystyki"};
+    private static final String[] HINTS = {"Wybierz, co kopiesz", "Etapy i automatyczny stop", "Jak bot się porusza",
+            "Ender chest i rozładunek", "Komendy i ID", "HUD, motyw, dźwięki", "Zapisz i wczytaj ustawienia", "Ile już wykopałeś"};
     private static final String[] CORNERS = {"lewy górny", "prawy górny", "lewy dolny", "prawy dolny"};
     private static int tab;
-    private final List<String[]> labels = new ArrayList<>(); // {tekst, x, y}
-    private int left, top;
+
+    private record Label(String text, int x, int y) {}
+
+    private final List<Label> labels = new ArrayList<>();
     private final long opened = System.currentTimeMillis();
+    private int w, left, top, cx, cw, col; // cx/cw: obszar treści, col: szerokość kolumny
 
     public MinerScreen() {
         super(Component.literal("AutoKopanie"));
@@ -31,114 +38,106 @@ public class MinerScreen extends Screen {
     @Override
     protected void init() {
         Config c = AutoKopanie.config;
-        left = (width - W) / 2;
+        w = Math.min(390, width - 4);
+        left = (width - w) / 2;
         top = (height - H) / 2;
+        cx = left + SIDE + 8;
+        cw = w - SIDE - 16;
+        col = (cw - 6) / 2;
         labels.clear();
+
         for (int i = 0; i < TABS.length; i++) {
             int n = i;
             Button t = Button.builder(Component.literal(TABS[i]), x -> {
                 tab = n;
                 rebuildWidgets();
-            }).bounds(left + 10 + i * 50, top + 30, 49, 18).build();
+            }).bounds(left + 6, top + 30 + i * 21, SIDE - 10, 19).build();
             t.active = i != tab;
             addRenderableWidget(t);
         }
-        int x1 = left + 10, x2 = left + 163, y = top + 68;
-        if (tab == 0) {
-            sectorGrid();
-        } else if (tab == 1) {
-            toggle(x1, y, "Zejście + tunel", () -> c.tunnel, () -> c.tunnel = !c.tunnel);
-            toggle(x1, y + 22, "Etap 1 (w bok)", () -> c.phase1, () -> c.phase1 = !c.phase1);
-            toggle(x1, y + 44, "Etap 2 (w górę)", () -> c.phase2, () -> c.phase2 = !c.phase2);
-            toggle(x1, y + 66, "Kucanie w zejściu", () -> c.sneak, () -> c.sneak = !c.sneak);
-            toggle(x1, y + 88, "Start w prawo", () -> c.startRight, () -> c.startRight = !c.startRight);
-            slider(x2, y, "Stop po min (0=wył)", 0, 240, c.stopMinutes, v -> c.stopMinutes = v);
-            slider(x2, y + 22, "Stop po szt. (0=wył)", 0, 5000, c.stopItems, v -> c.stopItems = v);
-            slider(x2, y + 44, "Stop: kilof % (0=wył)", 0, 50, c.stopDurability, v -> c.stopDurability = v);
-        } else if (tab == 2) {
-            slider(x1, y, "Głębokość", 1, 30, c.dropDepth, v -> c.dropDepth = v);
-            slider(x1, y + 22, "Długość tunelu", 4, 128, c.corridor, v -> c.corridor = v);
-            slider(x1, y + 44, "Maks. pas (bloki)", 4, 64, c.maxLane, v -> c.maxLane = v);
-            slider(x1, y + 66, "Skok pasa etap 2", 1, 3, c.laneWidth, v -> c.laneWidth = v);
-            slider(x2, y, "Brak " + Sector.current().name() + " ms", 250, 3000, c.noGainMs, v -> c.noGainMs = v);
-            slider(x2, y + 22, "Rozgrzewka (ticki)", 0, 60, c.warmupTicks, v -> c.warmupTicks = v);
-            slider(x2, y + 44, "Krok w przód (ticki)", 1, 20, c.stepTicks, v -> c.stepTicks = v);
-            slider(x2, y + 66, "Przerwa po kroku", 0, 20, c.settleTicks, v -> c.settleTicks = v);
-        } else if (tab == 3) {
-            toggle(x1, y, "Auto Ender Chest", () -> c.enderChest, () -> c.enderChest = !c.enderChest);
-            toggle(x1, y + 22, "Rozładunek", () -> c.unload, () -> c.unload = !c.unload);
-            slider(x2, y, "Zasięg szukania", 4, 24, c.unloadRadius, v -> c.unloadRadius = v);
-            slider(x2, y + 22, "Cooldown skrzyni min", 1, 30, c.chestCooldownMin, v -> c.chestCooldownMin = v);
-        } else if (tab == 4) {
-            field(0, 0, "Ender chest", c.cmdEc, v -> c.cmdEc = v);
-            field(1, 0, "Na działkę", c.cmdPlot, v -> c.cmdPlot = v);
-            field(0, 1, "Zapis domu", c.cmdSetHome, v -> c.cmdSetHome = v);
-            field(1, 1, "Powrót", c.cmdHome, v -> c.cmdHome = v);
-            field(0, 2, "Usunięcie domu", c.cmdDelHome, v -> c.cmdDelHome = v);
-            field(0, 3, "Własny przedmiot (ID)", c.item, v -> { c.item = v; c.sector = "*"; });
-            field(1, 3, "Skrzynia (ID)", c.chestBlock, v -> c.chestBlock = v);
-        } else if (tab == 5) {
-            toggle(x1, y, "Nakładka HUD", () -> c.hud, () -> c.hud = !c.hud);
-            toggle(x1, y + 22, "Wykres", () -> c.graph, () -> c.graph = !c.graph);
-            toggle(x1, y + 44, "Powiadomienia", () -> c.notices, () -> c.notices = !c.notices);
-            toggle(x1, y + 66, "Dźwięki", () -> c.sounds, () -> c.sounds = !c.sounds);
-            cycle(x2, y, "HUD", CORNERS, c.hudCorner, v -> c.hudCorner = v);
-            cycle(x2, y + 22, "Motyw", Hud.THEMES, c.theme, v -> c.theme = v);
+
+        int x1 = cx, x2 = cx + col + 6, y = top + 48;
+        switch (tab) {
+            case 0 -> sectorGrid();
+            case 1 -> {
+                toggle(x1, y, "Tunel", "Zejście w dół i tunel 2x2 na start", () -> c.tunnel, () -> c.tunnel = !c.tunnel);
+                toggle(x1, y + 22, "Etap 1", "Pasy w bok, aż przestanie wpadać przedmiot", () -> c.phase1, () -> c.phase1 = !c.phase1);
+                toggle(x1, y + 44, "Etap 2", "Kopanie w górę pasami przód/tył", () -> c.phase2, () -> c.phase2 = !c.phase2);
+                toggle(x1, y + 66, "Kucanie", "Kucaj podczas schodzenia", () -> c.sneak, () -> c.sneak = !c.sneak);
+                toggle(x1, y + 88, "Start w prawo", "Pierwszy pas etapu 1 w prawo", () -> c.startRight, () -> c.startRight = !c.startRight);
+                slider(x2, y, "Stop po", " min", "0 = bez limitu czasu", 0, 240, c.stopMinutes, v -> c.stopMinutes = v);
+                slider(x2, y + 22, "Cel", " szt.", "Zatrzymaj po tylu sztukach (0 = wył)", 0, 5000, c.stopItems, v -> c.stopItems = v);
+                slider(x2, y + 44, "Kilof min", "%", "Zatrzymaj, gdy kilof spadnie poniżej (0 = wył)", 0, 50, c.stopDurability, v -> c.stopDurability = v);
+            }
+            case 2 -> {
+                slider(x1, y, "Głębokość", "", "Ile bloków w dół na start", 1, 30, c.dropDepth, v -> c.dropDepth = v);
+                slider(x1, y + 22, "Tunel", "", "Długość tunelu", 4, 128, c.corridor, v -> c.corridor = v);
+                slider(x1, y + 44, "Maks. pas", "", "Najdłuższy pas w blokach", 4, 64, c.maxLane, v -> c.maxLane = v);
+                slider(x1, y + 66, "Skok pasa", "", "O ile bloków przesunąć się w etapie 2", 1, 3, c.laneWidth, v -> c.laneWidth = v);
+                slider(x2, y, "Brak dropu", " ms", "Bez nowego przedmiotu (" + Sector.current().name() + ") przez tyle ms: idź do rogu", 250, 3000, c.noGainMs, v -> c.noGainMs = v);
+                slider(x2, y + 22, "Rozgrzewka", " t", "Ticki kopania przed ruszeniem (20 t = 1 s)", 0, 60, c.warmupTicks, v -> c.warmupTicks = v);
+                slider(x2, y + 44, "Krok", " t", "Ticki marszu w przód między pasami", 1, 20, c.stepTicks, v -> c.stepTicks = v);
+                slider(x2, y + 66, "Po kroku", " t", "Przerwa po kroku", 0, 20, c.settleTicks, v -> c.settleTicks = v);
+            }
+            case 3 -> {
+                toggle(x1, y, "Ender Chest", "Odkładaj do ender chesta, gdy ekwipunek pełny", () -> c.enderChest, () -> c.enderChest = !c.enderChest);
+                toggle(x1, y + 22, "Rozładunek", "Do skrzyń, gdy ender chest pełny", () -> c.unload, () -> c.unload = !c.unload);
+                slider(x2, y, "Zasięg", "", "Promień szukania skrzyń", 4, 24, c.unloadRadius, v -> c.unloadRadius = v);
+                slider(x2, y + 22, "Powrót", " min", "Po ilu minutach znów otworzyć tę samą skrzynię", 1, 30, c.chestCooldownMin, v -> c.chestCooldownMin = v);
+            }
+            case 4 -> {
+                Sector sector = Sector.current();
+                field(0, 0, "Ender chest", c.cmdEc, v -> c.cmdEc = v);
+                field(1, 0, "Na działkę", c.cmdPlot, v -> c.cmdPlot = v);
+                field(0, 1, "Zapis domu", c.cmdSetHome, v -> c.cmdSetHome = v);
+                field(1, 1, "Powrót", c.cmdHome, v -> c.cmdHome = v);
+                field(0, 2, "Usunięcie domu", c.cmdDelHome, v -> c.cmdDelHome = v);
+                field(1, 2, "Skrzynia (ID)", c.chestBlock, v -> c.chestBlock = v);
+                // pokazuje główny drop wybranego sektora; wpisanie czegoś innego ustawia sektor własny
+                field(0, 3, "Przedmiot (sektor " + sector.key() + ")", sector.drops().get(0), v -> {
+                    c.item = v;
+                    c.sector = "*";
+                });
+            }
+            case 5 -> {
+                toggle(x1, y, "HUD", "Nakładka w grze", () -> c.hud, () -> c.hud = !c.hud);
+                toggle(x1, y + 22, "Wykres", "Wykres zdobyczy na HUD", () -> c.graph, () -> c.graph = !c.graph);
+                toggle(x1, y + 44, "Powiadomienia", "Banery na górze ekranu", () -> c.notices, () -> c.notices = !c.notices);
+                toggle(x1, y + 66, "Dźwięki", "Sygnał przy powiadomieniu", () -> c.sounds, () -> c.sounds = !c.sounds);
+                cycle(x2, y, "HUD", CORNERS, c.hudCorner, v -> c.hudCorner = v);
+                cycle(x2, y + 22, "Motyw", Hud.THEMES, c.theme, v -> c.theme = v);
+            }
+            case 6 -> profiles(y);
+            default -> button(cx, top + 164, col, "Wyczyść statystyki", "Usuwa całą historię", () -> Stats.clear());
         }
 
-        addRenderableWidget(Button.builder(Component.literal("§aSTART"), b -> {
+        int third = (cw - 8) / 3;
+        button(cx, top + H - 26, third, "§aSTART", "Klawisz: " + AutoKopanie.toggleKey(), () -> {
             AutoKopanie.miner.start();
             onClose();
-        }).bounds(left + 10, top + H - 28, 96, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("§ePAUZA / WZNÓW"), b -> AutoKopanie.miner.togglePause())
-                .bounds(left + 112, top + H - 28, 96, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("§cSTOP"), b -> AutoKopanie.miner.stop())
-                .bounds(left + 214, top + H - 28, 96, 20).build());
+        });
+        button(cx + third + 4, top + H - 26, third, "§ePAUZA", "Klawisz: " + AutoKopanie.pauseKey(), () -> AutoKopanie.miner.togglePause());
+        button(cx + 2 * (third + 4), top + H - 26, third, "§cSTOP", "Klawisz: " + AutoKopanie.toggleKey(), () -> AutoKopanie.miner.stop());
     }
 
-    private void toggle(int x, int y, String name, BooleanSupplier get, Runnable flip) {
-        addRenderableWidget(Button.builder(label(name, get.getAsBoolean()), b -> {
+    // ---------- elementy ----------
+    private Button button(int x, int y, int bw, String text, String hint, Runnable action) {
+        Button b = Button.builder(Component.literal(text), n -> action.run()).bounds(x, y, bw, 20).build();
+        b.setTooltip(Tooltip.create(Component.literal(hint)));
+        return addRenderableWidget(b);
+    }
+
+    private void toggle(int x, int y, String name, String hint, BooleanSupplier get, Runnable flip) {
+        Button b = Button.builder(label(name, get.getAsBoolean()), n -> {
             flip.run();
-            b.setMessage(label(name, get.getAsBoolean()));
-        }).bounds(x, y, 147, 20).build());
+            n.setMessage(label(name, get.getAsBoolean()));
+        }).bounds(x, y, col, 20).build();
+        b.setTooltip(Tooltip.create(Component.literal(hint)));
+        addRenderableWidget(b);
     }
 
-    private void sectorGrid() {
-        for (int i = 0; i < Sector.ALL.size(); i++) {
-            Sector sec = Sector.ALL.get(i);
-            Button b = Button.builder(Component.empty(), x -> AutoKopanie.config.sector = sec.key())
-                    .bounds(cellX(i), cellY(i), 41, 26).build();
-            b.setTooltip(Tooltip.create(Component.literal(sec.key() + " - " + sec.name())));
-            addRenderableWidget(b);
-        }
-    }
-
-    private int cellX(int i) { return left + 10 + i % 7 * 43; }
-
-    private int cellY(int i) { return top + 53 + i / 7 * 28; }
-
-    /** Ikony i litery na przyciskach oraz podgląd wybranego sektora. */
-    private void drawSectors(GuiGraphicsExtractor g) {
-        Sector selected = Sector.current();
-        for (int i = 0; i < Sector.ALL.size(); i++) {
-            Sector sec = Sector.ALL.get(i);
-            int x = cellX(i), y = cellY(i);
-            if (sec.key().equals(selected.key())) {
-                g.fill(x, y, x + 41, y + 2, Hud.accent());
-                g.fill(x, y + 24, x + 41, y + 26, Hud.accent());
-                g.fill(x, y, x + 2, y + 26, Hud.accent());
-                g.fill(x + 39, y, x + 41, y + 26, Hud.accent());
-            }
-            g.text(font, sec.key(), x + 4, y + 9, 0xFFFFFFFF);
-            g.item(Sector.stack(sec.block()), x + 22, y + 5);
-        }
-        int y = top + 168;
-        g.item(Sector.stack(selected.block()), left + 10, y);
-        g.text(font, "Kopiesz: " + selected.name(), left + 30, y, Hud.accent());
-        g.text(font, "Zbiera i odkłada:", left + 30, y + 11, 0xFF9A9AA8);
-        for (int i = 0; i < selected.drops().size(); i++)
-            g.item(Sector.stack(selected.drops().get(i)), left + 125 + i * 18, y + 7);
-        if (AutoKopanie.miner.isRunning()) g.text(font, "zmiana po restarcie", left + 205, y + 11, 0xFFFFB020);
+    private static Component label(String name, boolean on) {
+        return Component.literal(name + ": " + (on ? "§aTAK" : "§cNIE"));
     }
 
     private void cycle(int x, int y, String name, String[] values, int start, IntConsumer set) {
@@ -147,42 +146,124 @@ public class MinerScreen extends Screen {
             i[0] = (i[0] + 1) % values.length;
             set.accept(i[0]);
             b.setMessage(Component.literal(name + ": " + values[i[0]]));
-        }).bounds(x, y, 147, 20).build());
+        }).bounds(x, y, col, 20).build());
     }
 
-    private void field(int col, int row, String name, String value, Consumer<String> set) {
-        int x = left + 10 + col * 153, y = top + 52 + row * 27;
-        labels.add(new String[]{name, String.valueOf(x), String.valueOf(y)});
-        EditBox box = new EditBox(font, x, y + 10, 147, 15, Component.literal(name));
+    private void field(int column, int row, String name, String value, Consumer<String> set) {
+        int x = cx + column * (col + 6), y = top + 46 + row * 29;
+        labels.add(new Label(name, x, y));
+        EditBox box = new EditBox(font, x, y + 10, col, 15, Component.literal(name));
         box.setMaxLength(100);
         box.setValue(value);
         box.setResponder(set);
         addRenderableWidget(box);
     }
 
-    private static Component label(String name, boolean on) {
-        return Component.literal(name + ": " + (on ? "§aTAK" : "§cNIE"));
-    }
-
-    private void slider(int x, int y, String name, int min, int max, int start, IntConsumer set) {
+    private void slider(int x, int y, String name, String unit, String hint, int min, int max, int start, IntConsumer set) {
         double initial = Math.clamp((start - min) / (double) (max - min), 0.0, 1.0);
-        addRenderableWidget(new AbstractSliderButton(x, y, 147, 20, Component.literal(name + ": " + start), initial) {
+        AbstractSliderButton s = new AbstractSliderButton(x, y, col, 20, Component.literal(name + ": " + start + unit), initial) {
             private int get() {
                 return (int) Math.round(min + value * (max - min));
             }
 
             @Override
             protected void updateMessage() {
-                setMessage(Component.literal(name + ": " + get()));
+                setMessage(Component.literal(name + ": " + get() + unit));
             }
 
             @Override
             protected void applyValue() {
                 set.accept(get());
             }
+        };
+        s.setTooltip(Tooltip.create(Component.literal(hint)));
+        addRenderableWidget(s);
+    }
+
+    private void profiles(int y) {
+        for (int n = 1; n <= 3; n++) {
+            int slot = n, row = y + (n - 1) * 26;
+            labels.add(new Label("Profil " + n + ": " + Config.profileInfo(n), cx, row + 6));
+            int bw = 56;
+            button(cx + cw - 2 * bw - 4, row, bw, "Zapisz", "Zapisz obecne ustawienia w profilu " + n, () -> {
+                AutoKopanie.config.saveProfile(slot);
+                rebuildWidgets();
+            });
+            button(cx + cw - bw, row, bw, "Wczytaj", "Działa, gdy bot jest wyłączony", () -> {
+                if (!AutoKopanie.miner.isRunning() && Config.loadProfile(slot)) rebuildWidgets();
+            });
+        }
+        button(cx, y + 90, col, "Domyślne ustawienia", "Działa, gdy bot jest wyłączony", () -> {
+            if (AutoKopanie.miner.isRunning()) return;
+            AutoKopanie.config = new Config();
+            AutoKopanie.config.save();
+            rebuildWidgets();
         });
     }
 
+    // ---------- sektory ----------
+    private int cellW() { return cw / 7; }
+
+    private int cellX(int i) { return cx + i % 7 * cellW(); }
+
+    private int cellY(int i) { return top + 45 + i / 7 * 29; }
+
+    private void sectorGrid() {
+        for (int i = 0; i < Sector.ALL.size(); i++) {
+            Sector sec = Sector.ALL.get(i);
+            Button b = Button.builder(Component.empty(), x -> AutoKopanie.config.sector = sec.key())
+                    .bounds(cellX(i), cellY(i), cellW() - 1, 28).build();
+            b.setTooltip(Tooltip.create(Component.literal("Sektor " + sec.key() + ": " + sec.name())));
+            addRenderableWidget(b);
+        }
+    }
+
+    private void drawSectors(GuiGraphicsExtractor g) {
+        Sector selected = Sector.current();
+        int bw = cellW() - 1;
+        for (int i = 0; i < Sector.ALL.size(); i++) {
+            Sector sec = Sector.ALL.get(i);
+            int x = cellX(i), y = cellY(i);
+            if (sec.key().equals(selected.key())) {
+                g.fill(x, y, x + bw, y + 2, Hud.accent());
+                g.fill(x, y + 26, x + bw, y + 28, Hud.accent());
+                g.fill(x, y, x + 2, y + 28, Hud.accent());
+                g.fill(x + bw - 2, y, x + bw, y + 28, Hud.accent());
+            }
+            g.text(font, sec.key(), x + 3, y + 3, 0xFFFFFFFF);
+            g.item(Sector.stack(sec.block()), x + bw - 18, y + 10);
+        }
+        int y = top + 164;
+        Hud.card(g, cx, y, cw, 26);
+        g.item(Sector.stack(selected.block()), cx + 6, y + 6);
+        g.text(font, fit(selected.name(), cw - 80), cx + 26, y + 6, Hud.accent());
+        g.text(font, AutoKopanie.miner.isRunning() ? "§ezmiana po restarcie" : "§7zbiera:", cx + 26, y + 16, 0xFFFFFFFF);
+        for (int i = 0; i < selected.drops().size(); i++)
+            g.item(Sector.stack(selected.drops().get(i)), cx + cw - 22 - i * 18, y + 6);
+    }
+
+    private void drawStats(GuiGraphicsExtractor g) {
+        Stats stats = Stats.get();
+        g.text(font, "Łącznie", cx, top + 46, Hud.accent());
+        g.text(font, "Ostatnie sesje", cx + col + 6, top + 46, Hud.accent());
+        List<Map.Entry<String, Long>> best = stats.totals.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed()).limit(8).toList();
+        for (int i = 0; i < best.size(); i++)
+            g.text(font, "Sektor " + best.get(i).getKey() + ": " + best.get(i).getValue(), cx, top + 60 + i * 12, 0xFFFFFFFF);
+        for (int i = 0; i < stats.sessions.size(); i++) {
+            Stats.Session s = stats.sessions.get(i);
+            int y = top + 60 + i * 20;
+            g.text(font, s.date + "  [" + s.sector + "]", cx + col + 6, y, 0xFF9A9AA8);
+            g.text(font, s.gained + " szt. w " + (s.seconds / 60) + " min", cx + col + 6, y + 9, 0xFFFFFFFF);
+        }
+        if (best.isEmpty()) g.text(font, "Jeszcze nic", cx, top + 60, 0xFF9A9AA8);
+    }
+
+    private String fit(String text, int max) {
+        return font.width(text) <= max ? text : font.plainSubstrByWidth(text, max - 6) + "..";
+    }
+
+    // ---------- rysowanie ----------
     /** Przesunięcie panelu przy otwieraniu (ease-out, 220 ms). */
     private float slide() {
         float t = Math.min(1f, (System.currentTimeMillis() - opened) / 220f);
@@ -194,13 +275,13 @@ public class MinerScreen extends Screen {
         super.extractBackground(g, mx, my, delta);
         g.pose().pushMatrix();
         g.pose().translate(0, slide());
-        Hud.card(g, left, top, W, H);
-        g.fill(left + 1, top + 2, left + W - 1, top + 26, 0xFF1D1D26);
-        g.fill(left + 1, top + 26, left + W - 1, top + 27, Hud.accent());
-        int shine = (int) (System.currentTimeMillis() / 8 % (W + 80)) - 80; // błysk na linii
-        g.fill(left + Math.max(1, shine), top + 26, left + Math.max(1, Math.min(W - 1, shine + 60)), top + 27, 0xFFFFFFFF);
-        g.item(new ItemStack(Items.GOLDEN_PICKAXE), left + 8, top + 5);
-        g.item(Sector.stack(Sector.current().drops().get(0)), left + W - 24, top + 5);
+        Hud.card(g, left, top, w, H);
+        g.fill(left + 1, top + 2, left + w - 1, top + 25, 0xFF1D1D26);
+        g.fill(left + 1, top + 25, left + w - 1, top + 26, Hud.accent());
+        g.fill(left + 1, top + 26, left + SIDE, top + H - 1, 0xFF0C0C11);
+        g.fill(left + 1, top + 30 + tab * 21, left + 4, top + 49 + tab * 21, Hud.accent());
+        g.item(new ItemStack(Items.GOLDEN_PICKAXE), left + 6, top + 5);
+        g.item(Sector.stack(Sector.current().drops().get(0)), left + w - 22, top + 5);
         g.pose().popMatrix();
     }
 
@@ -210,21 +291,20 @@ public class MinerScreen extends Screen {
         g.pose().translate(0, slide());
         super.extractRenderState(g, mx, my, delta);
         Miner m = AutoKopanie.miner;
+        g.text(font, "AutoKopanie", left + 26, top + 9, Hud.accent());
+        String state = !m.isRunning() ? "§7● wyłączone" : (m.paused ? "§e● pauza" : "§a● " + m.status);
+        g.text(font, state, left + w - 30 - font.width(state), top + 9, 0xFFFFFFFF);
+        g.text(font, fit(TABS[tab] + " §7- " + HINTS[tab], cw), cx, top + 31, 0xFFFFFFFF);
+
+        for (Label l : labels) g.text(font, fit(l.text(), cw - 120 > col ? cw - 120 : col), l.x(), l.y(), 0xFFCCCCD6);
         if (tab == 0) drawSectors(g);
-        String keys = "[" + AutoKopanie.toggleKey() + "] start/stop   [" + AutoKopanie.pauseKey()
-                + "] pauza   [" + AutoKopanie.guiKey() + "] panel";
-        g.centeredText(font, keys, width / 2, top + H - 41, 0xFF8A8A96);
-        g.centeredText(font, "A U T O K O P A N I E", width / 2, top + 9, Hud.accent());
-        for (String[] l : labels)
-            g.text(font, l[0], Integer.parseInt(l[1]), Integer.parseInt(l[2]), 0xFFAAAAAA);
-        if (tab != 4 && tab != 0) {
-        String state = !m.isRunning() ? "§7Wyłączone" : (m.paused ? "§ePauza" : "§a" + m.status);
-        g.text(font, "Status: " + state, left + 10, top + 53, 0xFFFFFFFF);
-        if (m.isRunning()) {
-            g.text(font, "Czas: " + m.time() + "   Zdobyte: " + m.gained + "   Na godzinę: " + m.perHour(),
-                    left + 10, top + H - 57, 0xFFAAAAAA);
-        }
-        }
+        if (tab == 7) drawStats(g);
+        if (m.isRunning() && tab != 0 && tab != 7)
+            g.text(font, "Czas " + m.time() + "  ·  " + m.gained + " szt.  ·  " + m.perHour() + "/h", cx, top + H - 50, 0xFF9A9AA8);
+
+        String keys = "[" + AutoKopanie.toggleKey() + "] start/stop  [" + AutoKopanie.pauseKey()
+                + "] pauza  [" + AutoKopanie.guiKey() + "] panel";
+        g.centeredText(font, fit(keys, cw), cx + cw / 2, top + H - 38, 0xFF6E6E7A);
         g.pose().popMatrix();
     }
 
