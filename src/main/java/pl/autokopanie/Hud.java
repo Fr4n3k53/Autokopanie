@@ -4,7 +4,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 
 /** Cały wygląd nakładki: karta w grze, baner powiadomień i podsumowanie. */
 public final class Hud {
@@ -29,6 +28,15 @@ public final class Hud {
         g.fill(x, y + 1, x + 1, y + h - 1, 0xE8121218);
         g.fill(x + w - 1, y + 1, x + w, y + h - 1, 0xE8121218);
         g.fill(x + 1, y, x + w - 1, y + 2, accent());
+    }
+
+    /** Znak modu: trzy warstwy w głąb i złota bryłka. */
+    public static void logo(GuiGraphicsExtractor g, int x, int y) {
+        g.fill(x, y, x + 14, y + 2, 0xFFECECF2);
+        g.fill(x + 2, y + 4, x + 12, y + 6, 0xFFB2B2BE);
+        g.fill(x + 4, y + 8, x + 10, y + 10, 0xFF6E6E7C);
+        g.fill(x + 6, y + 12, x + 8, y + 16, accent());
+        g.fill(x + 5, y + 13, x + 9, y + 15, accent());
     }
 
     private static void bar(GuiGraphicsExtractor g, Font font, int x, int y, String name, float value, int color) {
@@ -64,8 +72,8 @@ public final class Hud {
         int w = W, h = summary ? 66 : height();
         int x = x(g.guiWidth()), y = y(g.guiHeight());
         card(g, x, y, w, h);
-        g.item(new ItemStack(Items.GOLDEN_PICKAXE), x + 6, y + 6);
-        g.text(font, summary ? "Podsumowanie" : "AutoKopanie", x + 26, y + 10, accent());
+        logo(g, x + 7, y + 6);
+        g.text(font, summary ? "Podsumowanie" : "sztolnia", x + 26, y + 10, accent());
         g.text(font, m.time(), x + w - 7 - font.width(m.time()), y + 10, 0xFFCCCCD6);
 
         Sector sector = Sector.current();

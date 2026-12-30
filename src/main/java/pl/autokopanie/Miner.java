@@ -172,7 +172,7 @@ public class Miner {
 
     private void say(String msg) {
         mc.execute(() -> {
-            if (mc.player != null) mc.player.sendSystemMessage(Component.literal("§6[AutoKopanie] §f" + msg));
+            if (mc.player != null) mc.player.sendSystemMessage(Component.literal("§6[Sztolnia] §f" + msg));
         });
     }
 
@@ -238,7 +238,7 @@ public class Miner {
                 thread = null;
                 Stats.add(sessionSector, gained, (endTick - startTick) / 20);
                 summaryUntil = System.currentTimeMillis() + 10_000;
-                if (System.currentTimeMillis() >= noticeUntil) notice("AutoKopanie zatrzymane");
+                if (System.currentTimeMillis() >= noticeUntil) notice("Sztolnia zatrzymana");
                 say("Wyłączone");
             });
         }
