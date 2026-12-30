@@ -14,7 +14,8 @@ public class Config {
     public float hudX = 0, hudY = 0;
     // kierunki: dir1 0-3 = N,E,S,W, 4 = gdzie patrzę; dir2 0 = w prawo od etapu 1, 1-4 = N,E,S,W; tunnelDir jak dir1
     public int dir1 = 0, dir2 = 0, tunnelDir = 4;
-    public boolean tunnelRight = false, corner = true, sideLeft2 = false, stopAtEnd = false;
+    public boolean tunnelRight = false, corner = true, sideLeft2 = false;
+    public int after2 = 3; // po etapie 2: 0 = wracaj pasami, 1 = stop, 2 = od etapu 1, 3 = całość od nowa
     public int tunnelWidth = 2, tunnelHeight = 2, depth = 32;
     public int pitch1 = 15, pitch2 = -90, stepBlocks = 0, lanes1 = 0, lanes2 = 0;
     public int dropDepth = 7, corridor = 32, maxLane = 32;

@@ -240,9 +240,15 @@ public class Miner {
     // ---------- główny przebieg ----------
     private void script() {
         try {
-            if (AutoKopanie.config.tunnel) tunnel();
-            if (AutoKopanie.config.phase1) macro1();
-            if (AutoKopanie.config.phase2) macro2();
+            for (int round = 0; ; round++) {
+                Config c = AutoKopanie.config;
+                if (c.tunnel && (round == 0 || c.after2 == 3)) tunnel();
+                if (c.phase1) macro1();
+                if (c.phase2) macro2();
+                if (c.after2 < 2) break;
+                checkStops();
+                waitTicks(10);
+            }
         } catch (Stop ignored) {
         } catch (Exception e) {
             e.printStackTrace();
@@ -529,17 +535,33 @@ public class Miner {
             lane(ahead ? mc.options.keyUp : mc.options.keyDown, ahead ? forward : forward.getOpposite(), yaw, c.pitch2, false);
             if (c.lanes2 > 0 && lanes >= c.lanes2) break;
             if (atLimit(side)) {
-                if (c.stopAtEnd) break;
+                if (c.after2 != 0) break;
                 side = side.getOpposite(); // koniec obszaru: wracamy pasami
             }
             if (danger(side)) {
+                if (c.after2 >= 2) break;
                 side = side.getOpposite();
                 if (danger(side)) { notice("§cBrak bezpiecznego przejścia"); break; }
             }
             boolean toRight = side == forward.getClockWise();
+            double before = along(get(() -> player().position()), side);
             stepSide(side, toRight ? mc.options.keyRight : mc.options.keyLeft, toRight ? mc.options.keyLeft : mc.options.keyRight);
+            // ściana, której nie wykryły inne warunki: postać się nie przesunęła
+            if (c.after2 >= 2 && along(get(() -> player().position()), side) - before < 0.4) break;
             ahead = !ahead;
         }
+        if (c.after2 >= 2) returnToStart(forward, side);
+    }
+
+    /** Powrót do rogu startowego (domyślnie południowo-zachodni) i obrót w kierunku etapu 2 (wschód). */
+    private void returnToStart(Direction forward, Direction side) {
+        status = "Wracam na start";
+        releaseKeys0();
+        walkUntilWall(forward.getOpposite());
+        walkUntilWall(side);
+        turn(forward.toYRot(), 0, 1);
+        waitTicks(10);
+        look = forward; // tunel "gdzie patrzę" ruszy w tę stronę
     }
 
     private void stepSide(Direction d, KeyMapping go, KeyMapping back) {
