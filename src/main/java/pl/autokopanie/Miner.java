@@ -14,7 +14,9 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -605,6 +607,7 @@ public class Miner {
         int opens = 0;
         for (BlockPos chest : chests) {
             if (opens >= 120) break;
+            if (AutoKopanie.config.skipFull && FullChests.contains(chest)) continue;
             if (System.currentTimeMillis() - cooldowns.getOrDefault(chest, 0L) < chestCooldown()) continue;
             if (count() == 0) {
                 if (triedEc || !pullFromEnderChest()) break;
@@ -630,6 +633,7 @@ public class Miner {
                 int before = count();
                 quickMove(menu, playerStart, playerStart + 36);
                 if (count() < before) triedEc = false;
+                if (AutoKopanie.config.skipFull && isFull(menu, playerStart)) markFull(chest);
                 close();
             }
             // cooldown także dla sąsiednich połówek podwójnej skrzyni
@@ -637,6 +641,26 @@ public class Miner {
             cooldowns.put(chest, now);
             for (Direction d : Direction.values()) cooldowns.put(chest.relative(d), now);
         }
+    }
+
+    /** Do końca: żadnego pustego slotu i żadnego niepełnego stacka szukanego przedmiotu. */
+    private boolean isFull(AbstractContainerMenu m, int chestSlots) {
+        return get(() -> {
+            for (int i = 0; i < chestSlots; i++) {
+                ItemStack s = m.getSlot(i).getItem();
+                if (s.isEmpty() || (isTarget(s) && s.getCount() < s.getMaxStackSize())) return false;
+            }
+            return true;
+        });
+    }
+
+    private void markFull(BlockPos chest) {
+        FullChests.add(chest);
+        BlockState st = state(chest);
+        // druga połówka podwójnej skrzyni
+        if (st.hasProperty(ChestBlock.TYPE) && st.getValue(ChestBlock.TYPE) != ChestType.SINGLE)
+            FullChests.add(chest.relative(ChestBlock.getConnectedDirection(st)));
+        notice("Skrzynia pełna, więcej jej nie otworzę");
     }
 
     private long chestCooldown() { return AutoKopanie.config.chestCooldownMin * 60_000L; }

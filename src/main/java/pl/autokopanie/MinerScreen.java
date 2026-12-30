@@ -102,6 +102,11 @@ public class MinerScreen extends Screen {
             case 6 -> {
                 toggle(x1, y, "Ender Chest", "Odkładaj do ender chesta, gdy ekwipunek pełny", () -> c.enderChest, () -> c.enderChest = !c.enderChest);
                 toggle(x1, y + 22, "Rozładunek", "Do skrzyń, gdy ender chest pełny", () -> c.unload, () -> c.unload = !c.unload);
+                toggle(x1, y + 44, "Pełne pomijaj", "Skrzyni zapełnionej do końca nie otwiera już nigdy", () -> c.skipFull, () -> c.skipFull = !c.skipFull);
+                button(x1, y + 66, col, "Zapomnij pełne (" + FullChests.size() + ")", "Użyj po opróżnieniu skrzyń", () -> {
+                    FullChests.clear();
+                    rebuildWidgets();
+                });
                 slider(x2, y, "Zasięg", "", "Promień szukania skrzyń", 4, 24, c.unloadRadius, v -> c.unloadRadius = v);
                 slider(x2, y + 22, "Powrót", " min", "Po ilu minutach znów otworzyć tę samą skrzynię", 1, 30, c.chestCooldownMin, v -> c.chestCooldownMin = v);
             }
