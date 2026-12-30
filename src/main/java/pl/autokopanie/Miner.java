@@ -298,7 +298,7 @@ public class Miner {
             key(k, true);
             turn(yaw, pitch, 1);
             trackGain();
-            if (stopWhenDepleted && tick - lastGain >= 18) { depleted = true; break; }
+            if (stopWhenDepleted && tick - lastGain >= 15) { depleted = true; break; }
             waitTicks(1);
             Vec3 now = get(() -> player().position());
             stuck = Math.abs(now.x - last.x) < 0.02 ? stuck + 1 : 0;
@@ -525,11 +525,18 @@ public class Miner {
                 triedEc = true;
             }
             opens++;
-            walkTo(chest);
+            if (!goToChest(chest)) {
+                say("Nie mogę dojść do skrzyni " + chest.toShortString() + ", pomijam");
+                cooldowns.put(chest, System.currentTimeMillis() - 540_000); // ponów za minutę
+                continue;
+            }
             for (int i = 0; i < 7; i++) { lookAt(chest, 0.3f); waitTicks(1); }
-            run(() -> mc.gameMode.useItemOn(player(), InteractionHand.MAIN_HAND,
-                    new BlockHitResult(Vec3.atCenterOf(chest), Direction.UP, chest, false)));
-            AbstractContainerMenu m = waitContainer(40);
+            AbstractContainerMenu m = null;
+            for (int attempt = 0; attempt < 2 && m == null; attempt++) {
+                run(() -> mc.gameMode.useItemOn(player(), InteractionHand.MAIN_HAND,
+                        new BlockHitResult(Vec3.atCenterOf(chest), Direction.UP, chest, false)));
+                m = waitContainer(30);
+            }
             if (m != null) {
                 int playerStart = get(() -> m.slots.size()) - 36;
                 int before = count();
@@ -538,7 +545,7 @@ public class Miner {
                 close();
             }
             // cooldown także dla sąsiednich połówek podwójnej skrzyni
-            long now = System.currentTimeMillis();
+            long now = System.currentTimeMillis() - (m == null ? 540_000 : 0); // nieotwartą ponów za minutę
             cooldowns.put(chest, now);
             for (Direction d : Direction.values()) cooldowns.put(chest.relative(d), now);
         }
@@ -554,30 +561,82 @@ public class Miner {
         return count() > 0;
     }
 
-    private void walkTo(BlockPos p) {
-        double x = p.getX() + 0.5, z = p.getZ() + 0.5;
-        Vec3 last = get(() -> player().position());
-        for (int i = 0, stuck = 0, dodges = 0; i < 95; i++) {
-            Vec3 now = get(() -> player().position());
-            if (Math.hypot(x - now.x, z - now.z) <= 2) break;
-            stuck = i > 0 && now.distanceTo(last) < 0.02 ? stuck + 1 : 0;
-            last = now;
-            if (stuck >= 6) {
-                if (dodges++ >= 3) break;
-                KeyMapping side = dodges % 2 == 0 ? mc.options.keyLeft : mc.options.keyRight;
-                key(mc.options.keyUp, false);
-                key(side, true);
-                key(mc.options.keyJump, true);
-                waitTicks(6);
-                key(mc.options.keyJump, false);
-                key(side, false);
-                stuck = 0;
+    // ---------- dojście do skrzyni z omijaniem przeszkód ----------
+    private boolean passable(BlockPos p) {
+        BlockState st = mc.level.getBlockState(p);
+        return st.getCollisionShape(mc.level, p).isEmpty() && st.getFluidState().isEmpty();
+    }
+
+    private boolean standable(BlockPos p) {
+        return passable(p) && passable(p.above())
+                && !mc.level.getBlockState(p.below()).getCollisionShape(mc.level, p.below()).isEmpty();
+    }
+
+    /** BFS po kratkach: trasa do najbliższego wolnego miejsca obok skrzyni (pusta lista = już jesteśmy). */
+    private List<BlockPos> findPath(BlockPos from, BlockPos chest) {
+        return get(() -> {
+            Map<BlockPos, BlockPos> parent = new HashMap<>();
+            ArrayDeque<BlockPos> queue = new ArrayDeque<>();
+            parent.put(from, from);
+            queue.add(from);
+            while (!queue.isEmpty() && parent.size() < 4000) {
+                BlockPos cur = queue.poll();
+                int dx = cur.getX() - chest.getX(), dz = cur.getZ() - chest.getZ(), dy = chest.getY() - cur.getY();
+                if (dx * dx + dz * dz <= 4 && dy >= -1 && dy <= 3) {
+                    LinkedList<BlockPos> path = new LinkedList<>();
+                    for (BlockPos p = cur; !p.equals(from); p = parent.get(p)) path.addFirst(p);
+                    return path;
+                }
+                for (Direction d : Direction.Plane.HORIZONTAL) {
+                    for (int h : new int[]{0, 1, -1}) {
+                        BlockPos next = cur.relative(d).above(h);
+                        if (parent.containsKey(next) || !standable(next)) continue;
+                        if (h == 1 && !passable(cur.above(2))) continue;
+                        if (h == -1 && !passable(cur.relative(d).above())) continue;
+                        parent.put(next, cur);
+                        queue.add(next);
+                        break;
+                    }
+                }
             }
-            turn(yawTo(x, z), 0, 0.32f);
-            key(mc.options.keyUp, true);
+            return null;
+        });
+    }
+
+    private boolean goToChest(BlockPos chest) {
+        for (int plan = 0; plan < 3; plan++) {
+            List<BlockPos> path = findPath(feet(), chest);
+            if (path == null) return false;
+            boolean ok = true;
+            for (BlockPos step : path) {
+                if (!walkStep(step)) { ok = false; break; }
+            }
+            key(mc.options.keyUp, false);
+            key(mc.options.keyJump, false);
+            waitTicks(2);
+            if (ok) return true;
+            // zablokowany: cofnij się i wyznacz trasę od nowa
+            key(mc.options.keyDown, true);
+            waitTicks(4);
+            key(mc.options.keyDown, false);
+        }
+        return false;
+    }
+
+    private boolean walkStep(BlockPos step) {
+        double x = step.getX() + 0.5, z = step.getZ() + 0.5;
+        for (int i = 0; i < 30; i++) {
+            Vec3 now = get(() -> player().position());
+            double dist = Math.hypot(x - now.x, z - now.z);
+            if (dist <= 0.3 && Math.abs(now.y - step.getY()) < 0.8) return true;
+            float yaw = yawTo(x, z);
+            float error = Math.abs(net.minecraft.util.Mth.wrapDegrees(yaw - get(() -> player().getYRot())));
+            turn(yaw, 0, 0.5f);
+            // idź dopiero, gdy patrzysz mniej więcej w cel, żeby nie zahaczać o rogi skrzyń
+            key(mc.options.keyUp, error < 30);
+            key(mc.options.keyJump, step.getY() > now.y + 0.5);
             waitTicks(1);
         }
-        key(mc.options.keyUp, false);
-        waitTicks(2);
+        return false;
     }
 }
