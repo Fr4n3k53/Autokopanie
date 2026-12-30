@@ -710,43 +710,61 @@ public class Miner {
         List<BlockPos> chests = findChests();
         if (chests.isEmpty()) { say("Brak skrzyń " + AutoKopanie.config.chestBlock); return; }
         boolean triedEc = false;
-        int opens = 0;
-        for (BlockPos chest : chests) {
-            if (opens >= 120) break;
-            if (AutoKopanie.config.skipFull && FullChests.contains(chest)) continue;
-            if (System.currentTimeMillis() - cooldowns.getOrDefault(chest, 0L) < chestCooldown()) continue;
+        for (int opens = 0; opens < 120; opens++) {
             if (count() == 0) {
-                if (triedEc || !pullFromEnderChest()) break;
+                if (triedEc || !pullFromEnderChest()) return;
                 triedEc = true;
             }
-            opens++;
-            if (!goToChest(chest)) {
+            BlockPos chest = nearestFree(chests); // zawsze najbliższa od miejsca, w którym stoi
+            if (chest == null) { say("Brak wolnych skrzyń"); notice("§cBrak wolnych skrzyń"); return; }
+            if (!inReach(chest) && !goToChest(chest)) {
                 say("Nie mogę dojść do skrzyni " + chest.toShortString() + ", pomijam");
-                notice("§eSkrzynia niedostępna, pomijam");
-                cooldowns.put(chest, System.currentTimeMillis() - chestCooldown() + 60_000); // ponów za minutę
+                skipChest(chest, 60_000);
                 continue;
             }
-            for (int i = 0; i < 7; i++) { lookAt(chest, 0.3f); waitTicks(1); }
+            for (int i = 0; i < 7; i++) { lookAt(chest, 0.35f); waitTicks(1); }
             AbstractContainerMenu m = null;
             for (int attempt = 0; attempt < 2 && m == null; attempt++) {
                 run(() -> mc.gameMode.useItemOn(player(), InteractionHand.MAIN_HAND,
                         new BlockHitResult(Vec3.atCenterOf(chest), Direction.UP, chest, false)));
                 m = waitContainer(30);
             }
-            if (m != null) {
-                AbstractContainerMenu menu = m;
-                int playerStart = get(() -> menu.slots.size()) - 36;
-                int before = count();
-                quickMove(menu, playerStart, playerStart + 36);
-                if (count() < before) triedEc = false;
-                if (AutoKopanie.config.skipFull && isFull(menu, playerStart)) markFull(chest);
-                close();
-            }
-            // cooldown także dla sąsiednich połówek podwójnej skrzyni
-            long now = System.currentTimeMillis() - (m == null ? chestCooldown() - 60_000 : 0); // nieotwartą ponów za minutę
-            cooldowns.put(chest, now);
-            for (Direction d : Direction.values()) cooldowns.put(chest.relative(d), now);
+            if (m == null) { skipChest(chest, 60_000); continue; }
+            AbstractContainerMenu menu = m;
+            int playerStart = get(() -> menu.slots.size()) - 36;
+            int before = count();
+            quickMove(menu, playerStart, playerStart + 36);
+            int left = count();
+            if (left < before) triedEc = false;
+            boolean full = isFull(menu, playerStart);
+            if (full && AutoKopanie.config.skipFull) markFull(chest);
+            close();
+            // tylko skrzynia, w której skończyło się miejsce, wypada z kolejki; wolna zostaje
+            if (full || left > 0) skipChest(chest, chestCooldown());
         }
+    }
+
+    private BlockPos nearestFree(List<BlockPos> chests) {
+        Vec3 here = get(() -> player().position());
+        long now = System.currentTimeMillis();
+        return chests.stream()
+                .filter(p -> cooldowns.getOrDefault(p, 0L) <= now)
+                .filter(p -> !(AutoKopanie.config.skipFull && FullChests.contains(p)))
+                .min(Comparator.comparingDouble(p -> Vec3.atCenterOf(p).distanceToSqr(here)))
+                .orElse(null);
+    }
+
+    private boolean inReach(BlockPos chest) {
+        return get(() -> player().getEyePosition().distanceTo(Vec3.atCenterOf(chest)) <= 3.6);
+    }
+
+    /** Pomija skrzynię (i drugą połówkę podwójnej) przez podany czas. */
+    private void skipChest(BlockPos chest, long millis) {
+        long until = System.currentTimeMillis() + millis;
+        cooldowns.put(chest, until);
+        BlockState st = state(chest);
+        if (st.hasProperty(ChestBlock.TYPE) && st.getValue(ChestBlock.TYPE) != ChestType.SINGLE)
+            cooldowns.put(chest.relative(ChestBlock.getConnectedDirection(st)), until);
     }
 
     /** Do końca: żadnego pustego slotu i żadnego niepełnego stacka szukanego przedmiotu. */
@@ -832,8 +850,10 @@ public class Miner {
                 for (BlockPos s : path)
                     mc.level.addParticle(ParticleTypes.END_ROD, s.getX() + 0.5, s.getY() + 0.2, s.getZ() + 0.5, 0, 0, 0);
             });
-            for (BlockPos step : path) {
-                if (!walkStep(step)) { ok = false; break; }
+            for (int n = 0; n < path.size(); n++) {
+                if (inReach(chest)) break; // wystarczy sięgnąć, nie trzeba dochodzić do końca
+                // punkty pośrednie z dużą tolerancją, żeby nie zawracał po minięciu
+                if (!walkStep(path.get(n), n == path.size() - 1 ? 0.35 : 0.65)) { ok = false; break; }
             }
             key(mc.options.keyUp, false);
             key(mc.options.keyJump, false);
@@ -847,12 +867,12 @@ public class Miner {
         return false;
     }
 
-    private boolean walkStep(BlockPos step) {
+    private boolean walkStep(BlockPos step, double tolerance) {
         double x = step.getX() + 0.5, z = step.getZ() + 0.5;
         for (int i = 0; i < 30; i++) {
             Vec3 now = get(() -> player().position());
             double dist = Math.hypot(x - now.x, z - now.z);
-            if (dist <= 0.3 && Math.abs(now.y - step.getY()) < 0.8) return true;
+            if (dist <= tolerance && Math.abs(now.y - step.getY()) < 0.8) return true;
             float yaw = yawTo(x, z);
             float error = Math.abs(net.minecraft.util.Mth.wrapDegrees(yaw - get(() -> player().getYRot())));
             turn(yaw, 0, 0.5f);
