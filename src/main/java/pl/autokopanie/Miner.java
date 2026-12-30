@@ -37,7 +37,7 @@ public class Miner {
     public volatile boolean paused;
     public volatile String status = "";
     public volatile int gained;
-    private long startedAt, lastFeed, lastFix, lastEc;
+    private long startTick, lastFeed, lastFix, lastEc, lastCommand;
     private double minX, maxX, minZ, maxZ; // zajęty obszar w bieżącym etapie
 
     // ---------- sterowanie ----------
@@ -54,8 +54,8 @@ public class Miner {
         stopping = false;
         paused = false;
         gained = 0;
-        startedAt = System.currentTimeMillis();
-        lastFeed = lastFix = lastEc = -10_000;
+        startTick = tick;
+        lastFeed = lastFix = lastEc = lastCommand = -100_000;
         Thread t = new Thread(this::script, "autokopanie");
         t.setDaemon(true);
         thread = t;
@@ -63,8 +63,13 @@ public class Miner {
     }
 
     public String time() {
-        long s = (System.currentTimeMillis() - startedAt) / 1000;
+        long s = (tick - startTick) / 20; // bez czasu pauzy
         return String.format("%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
+    }
+
+    public int perHour() {
+        long t = tick - startTick;
+        return t < 200 ? 0 : (int) (gained * 72_000L / t);
     }
 
     private boolean blocked() { return paused || mc.gui.screen() instanceof MinerScreen; }
@@ -388,25 +393,28 @@ public class Miner {
         return s.isDamageableItem() && s.getMaxDamage() - s.getDamageValue() < s.getMaxDamage() * limit;
     }
 
+    /** Komendy lecą bez puszczania klawiszy, więc kopanie się nie przerywa. */
     private void vitals() {
+        if (tick - lastCommand < 10) return;
         Config c = AutoKopanie.config;
         double limit = c.threshold / 100.0;
-        boolean feed = c.feed && tick - lastFeed >= 100
-                && get(() -> player().getFoodData().getFoodLevel()) / 20.0 < limit;
+        if (c.feed && tick - lastFeed >= 200
+                && get(() -> player().getFoodData().getFoodLevel()) / 20.0 < limit) {
+            lastFeed = lastCommand = tick;
+            command(c.cmdFeed, 0);
+            return;
+        }
+        if (!c.fix) return;
         boolean timer = c.fixMinutes > 0 && tick - lastFix >= c.fixMinutes * 1200L;
-        boolean worn = tick - lastFix >= 100 && get(() ->
+        // gdy naprawa nie działa (np. cooldown serwera), ponawiamy dopiero po 30 s
+        boolean worn = tick - lastFix >= 600 && get(() ->
                 needsRepair(player().getMainHandItem(), limit) || needsRepair(player().getOffhandItem(), limit)
                 || player().getInventory().getNonEquipmentItems().stream()
                         .anyMatch(s -> s.is(ItemTags.PICKAXES) && needsRepair(s, limit)));
-        boolean fix = c.fix && (timer || worn);
-        if (!feed && !fix) return;
-        boolean attacking = held.contains(mc.options.keyAttack);
-        key(mc.options.keyAttack, false);
-        waitTicks(2);
-        if (feed) { lastFeed = tick; command(c.cmdFeed, 10); }
-        if (fix) { lastFix = tick; say("Naprawiam: /" + c.cmdFix); command(c.cmdFix, 10); }
-        if (attacking) warmup();
-        lastGain = tick;
+        if (!timer && !worn) return;
+        lastFix = lastCommand = tick;
+        say("Naprawiam: /" + c.cmdFix);
+        command(c.cmdFix, 0);
     }
 
     // ---------- ekwipunek, ender chest, skrzynie ----------
@@ -420,7 +428,9 @@ public class Miner {
     }
 
     private boolean inventoryFull() {
-        return get(() -> player().getInventory().getNonEquipmentItems().stream().noneMatch(ItemStack::isEmpty)) && count() > 0;
+        // niepełny stack szukanego przedmiotu to nadal wolne miejsce
+        return get(() -> player().getInventory().getNonEquipmentItems().stream()
+                .noneMatch(s -> s.isEmpty() || (isTarget(s) && s.getCount() < s.getMaxStackSize()))) && count() > 0;
     }
 
     private AbstractContainerMenu waitContainer(int max) {
@@ -456,7 +466,7 @@ public class Miner {
         waitTicks(6);
         command(c.cmdEc, 0);
         AbstractContainerMenu m = waitContainer(60);
-        if (m == null) { say("Nie udało się otworzyć ender chesta"); warmup(); return; }
+        if (m == null) { say("Nie udało się otworzyć ender chesta, spróbuję za minutę"); lastEc = tick + 1080; warmup(); return; }
         int playerStart = get(() -> m.slots.size()) - 36;
         int before = count();
         quickMove(m, playerStart, playerStart + 36);

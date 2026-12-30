@@ -8,7 +8,7 @@ import java.nio.file.Path;
 
 public class Config {
     public boolean tunnel = true, enderChest = true, unload = true, feed = true, fix = true, hud = true;
-    public int dropDepth = 7, corridor = 32, maxLane = 32, fixMinutes = 5, threshold = 60;
+    public int hudCorner = 0, dropDepth = 7, corridor = 32, maxLane = 32, fixMinutes = 5, threshold = 60;
     public String item = "minecraft:raw_gold";
     public String chestBlock = "minecraft:waxed_copper_chest";
     public String cmdEc = "ec", cmdPlot = "p h", cmdSetHome = "sethome kopalnia",
