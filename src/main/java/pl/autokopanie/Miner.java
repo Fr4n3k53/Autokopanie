@@ -10,13 +10,13 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.ChestBlock;
-import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.block.state.BlockState;
@@ -386,12 +386,17 @@ public class Miner {
         });
     }
 
-    /** Czy w odległości 1-2 bloków w stronę d jest coś, czego nie da się wykopać (bedrock). */
+    /** Czy w stronę d, najdalej 3,5 bloku przed postacią, jest coś niezniszczalnego (bedrock). */
     private boolean bedrockAhead(Direction d) {
         return get(() -> {
-            BlockPos at = BlockPos.containing(player().getX(), player().getY() + 0.01, player().getZ());
-            for (int i = 1; i <= 2; i++) {
-                for (BlockPos b : new BlockPos[]{at.relative(d, i), at.relative(d, i).above()}) {
+            Vec3 p = player().position();
+            BlockPos at = BlockPos.containing(p.x, p.y + 0.01, p.z);
+            for (int i = 1; i <= 4; i++) {
+                BlockPos front = at.relative(d, i);
+                // odległość od postaci do bliższej ściany bloku
+                double dist = Math.abs(d.getStepX() != 0 ? front.getX() + 0.5 - p.x : front.getZ() + 0.5 - p.z) - 0.5;
+                if (dist > 3.5) break;
+                for (BlockPos b : new BlockPos[]{front, front.above()}) {
                     BlockState st = mc.level.getBlockState(b);
                     if (!st.isAir() && st.getFluidState().isEmpty() && st.getDestroySpeed(mc.level, b) < 0) return true;
                 }
@@ -400,14 +405,16 @@ public class Miner {
         });
     }
 
-    /** Drabinka tam, gdzie stoi postać, albo blok dalej w stronę d. */
-    private boolean ladderAt(Direction d) {
+    /** Drabinka za plecami: do 3 bloków, od poziomu pod nogami po 2 nad, także gdy postać stoi między kratkami. */
+    private boolean ladderBehind(Direction facing) {
         return get(() -> {
-            BlockPos at = BlockPos.containing(player().getX(), player().getY() + 0.01, player().getZ());
-            for (int i = 0; i <= 1; i++) {
-                BlockPos b = at.relative(d, i);
-                if (mc.level.getBlockState(b).getBlock() instanceof LadderBlock
-                        || mc.level.getBlockState(b.above()).getBlock() instanceof LadderBlock) return true;
+            Vec3 p = player().position();
+            Direction back = facing.getOpposite(), side = facing.getClockWise();
+            for (double offset : new double[]{-0.3, 0, 0.3}) {
+                BlockPos at = BlockPos.containing(p.x + side.getStepX() * offset, p.y + 0.01, p.z + side.getStepZ() * offset);
+                for (int i = 0; i <= 3; i++)
+                    for (int h = -1; h <= 2; h++)
+                        if (mc.level.getBlockState(at.relative(back, i).above(h)).is(BlockTags.CLIMBABLE)) return true;
             }
             return false;
         });
@@ -460,11 +467,26 @@ public class Miner {
     }
 
     /** Jeden pas: kończy się na limicie bloków, przy zablokowaniu albo po 30 s. */
+    private boolean ladderHit; // ostatni pas przerwała drabinka
+
     private void lane(KeyMapping k, Direction move, float yaw, float pitch, boolean stopWhenDepleted) {
+        // etap 2 nie czeka na brak dropu: to tam pilnujemy drabinek za plecami
+        boolean watchLadder = !stopWhenDepleted && AutoKopanie.config.ladderTurn;
+        Direction facing = k == mc.options.keyDown ? move.getOpposite() : move;
+        ladderHit = false;
+        // drabinka, która była za plecami już na starcie pasa, nie liczy się, póki nie zniknie z zasięgu
+        boolean oldLadder = watchLadder && k == mc.options.keyUp && ladderBehind(facing);
         Vec3 last = get(() -> player().position());
         for (int i = 0, stuck = 0; i < 600 && stuck < 20; i++) {
             if (atLimit(move) || danger(move)) break;
-            if (k == mc.options.keyDown && AutoKopanie.config.ladderTurn && ladderAt(move)) break;
+            if (watchLadder) {
+                if (!ladderBehind(facing)) oldLadder = false;
+                else if (!oldLadder) {
+                    ladderHit = true;
+                    notice("Drabinka: w bok i prosto");
+                    break;
+                }
+            }
             if (AutoKopanie.config.safety && get(() -> player().getY()) < baseY - 1.5) {
                 say("Spadłem niżej, zatrzymuję");
                 notice("§cSpadek! Zatrzymuję");
@@ -588,7 +610,7 @@ public class Miner {
             stepSide(side, toRight ? mc.options.keyRight : mc.options.keyLeft, toRight ? mc.options.keyLeft : mc.options.keyRight);
             // ściana, której nie wykryły inne warunki: postać się nie przesunęła
             if (c.after2 >= 2 && along(get(() -> player().position()), side) - before < 0.4) break;
-            ahead = !ahead;
+            ahead = ladderHit || !ahead; // po drabince zawsze do przodu
         }
         if (c.after2 >= 2) returnToStart(forward, side);
     }

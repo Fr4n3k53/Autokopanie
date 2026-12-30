@@ -78,7 +78,7 @@ public class MinerScreen extends Screen {
                 toggle(x1, y, "Etap 1", "Włącza pasy w bok", () -> c.phase1, () -> c.phase1 = !c.phase1);
                 toggle(x1, y + 22, "Start w prawo", "Pierwszy pas w prawo", () -> c.startRight, () -> c.startRight = !c.startRight);
                 slider(x1, y + 44, "Pochylenie", "°", "Ujemne w górę, dodatnie w dół", -90, 90, c.pitch1, v -> c.pitch1 = v);
-                toggle(x1, y + 88, "Czekaj na bedrock", "Do rogu tylko, gdy nie ma dropu I bedrock jest 1-2 bloki przed Tobą", () -> c.bedrockCheck, () -> c.bedrockCheck = !c.bedrockCheck);
+                toggle(x1, y + 88, "Czekaj na bedrock", "Do rogu tylko, gdy nie ma dropu I bedrock jest do 3,5 bloku przed Tobą", () -> c.bedrockCheck, () -> c.bedrockCheck = !c.bedrockCheck);
                 slider(x1, y + 66, "Liczba pasów", "", "0 = do końca obszaru lub braku dropu", 0, 64, c.lanes1, v -> c.lanes1 = v);
                 slider(x2, y, "Krok", " bl.", "Krok w przód między pasami (0 = według ticków)", 0, 5, c.stepBlocks, v -> c.stepBlocks = v);
                 slider(x2, y + 22, "Krok", " t", "Czas kroku, gdy krok w blokach = 0", 1, 20, c.stepTicks, v -> c.stepTicks = v);
@@ -93,7 +93,7 @@ public class MinerScreen extends Screen {
                 toggle(x2, y, "Pasy w lewo", "NIE = kolejne pasy w prawo", () -> c.sideLeft2, () -> c.sideLeft2 = !c.sideLeft2);
                 slider(x2, y + 22, "Skok pasa", " bl.", "Odstęp między pasami", 1, 5, c.laneWidth, v -> c.laneWidth = v);
                 slider(x2, y + 44, "Liczba pasów", "", "0 = bez limitu", 0, 128, c.lanes2, v -> c.lanes2 = v);
-                toggle(x1, y + 88, "Skręt na drabince", "Cofając się przy drabince: od razu w bok i do przodu", () -> c.ladderTurn, () -> c.ladderTurn = !c.ladderTurn);
+                toggle(x1, y + 88, "Skręt na drabince", "Drabinka za plecami (do 3 bloków): od razu w bok i do przodu", () -> c.ladderTurn, () -> c.ladderTurn = !c.ladderTurn);
                 cycle(x2, y + 66, "Koniec", AFTER2, c.after2, v -> c.after2 = v);
             }
             case 5 -> {
