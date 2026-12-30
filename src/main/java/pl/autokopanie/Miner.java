@@ -480,6 +480,9 @@ public class Miner {
         unloadToChests();
         waitTicks(25);
         command(c.cmdHome, 100);
+        key(mc.options.keyUp, true); // 1 tick do przodu po teleporcie, jak w skrypcie
+        waitTicks(1);
+        key(mc.options.keyUp, false);
         command(c.cmdDelHome, 25);
         turn(yaw, pitch, 1);
         status = previous;
