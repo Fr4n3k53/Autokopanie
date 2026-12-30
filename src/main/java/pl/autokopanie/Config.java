@@ -9,6 +9,7 @@ import java.nio.file.Path;
 public class Config {
     public boolean tunnel = true, phase1 = true, phase2 = true, startRight = false, sneak = true;
     public boolean enderChest = true, unload = true, hud = true, graph = true, sounds = true, notices = true;
+    public String sector = "T";
     public int theme = 0, hudCorner = 0;
     public int dropDepth = 7, corridor = 32, maxLane = 32;
     public int noGainMs = 750, warmupTicks = 30, stepTicks = 6, settleTicks = 4, laneWidth = 1;

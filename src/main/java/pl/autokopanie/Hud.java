@@ -52,7 +52,7 @@ public final class Hud {
         boolean summary = !m.isRunning() && now < m.summaryUntil;
         if (!m.isRunning() && !summary) return;
 
-        int w = 196, h = summary ? 66 : c.graph ? 108 : 80;
+        int w = 196, h = summary ? 66 : c.graph ? 132 : 104;
         int x = c.hudCorner % 2 == 0 ? 5 : g.guiWidth() - w - 5;
         int y = c.hudCorner < 2 ? 5 : g.guiHeight() - h - 6;
         card(g, x, y, w, h);
@@ -60,8 +60,9 @@ public final class Hud {
         g.text(font, summary ? "Podsumowanie" : "AutoKopanie", x + 26, y + 10, accent());
         g.text(font, m.time(), x + w - 7 - font.width(m.time()), y + 10, 0xFFCCCCD6);
 
-        g.item(new ItemStack(Items.RAW_GOLD), x + 6, y + 24);
-        g.text(font, m.gained + " szt.", x + 26, y + 29, 0xFFFFFFFF);
+        Sector sector = Sector.current();
+        g.item(Sector.stack(sector.drops().get(0)), x + 6, y + 24);
+        g.text(font, sector.key() + " · " + m.gained + " szt.", x + 26, y + 29, 0xFFFFFFFF);
         String rate = m.perHour() + "/h";
         g.text(font, rate, x + w - 7 - font.width(rate), y + 29, accent());
         String counters = "Rozładunki: " + m.unloads;
@@ -76,6 +77,9 @@ public final class Hud {
         ItemStack tool = mc.player.getMainHandItem();
         float dur = tool.isDamageableItem() ? 1f - tool.getDamageValue() / (float) tool.getMaxDamage() : 0;
         bar(g, font, x + 7, y + 68, "Kilof", dur, health(dur));
+        String keys = "[" + AutoKopanie.toggleKey() + "] start/stop  [" + AutoKopanie.pauseKey() + "] pauza";
+        g.text(font, keys, x + 7, y + h - 22, 0xFF8A8A96);
+        g.text(font, "[" + AutoKopanie.guiKey() + "] panel", x + 7, y + h - 11, 0xFF8A8A96);
         if (!c.graph) return;
 
         // wykres: przyrost w kolejnych 10-sekundowych przedziałach (ostatnie 5 minut)

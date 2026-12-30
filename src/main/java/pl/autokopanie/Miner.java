@@ -33,6 +33,7 @@ public class Miner {
     private final Set<KeyMapping> held = ConcurrentHashMap.newKeySet();
     private final Map<BlockPos, Long> cooldowns = new HashMap<>();
     private volatile Thread thread;
+    private volatile Set<String> targets = Set.of(); // ustalane przy starcie
     private volatile boolean stopping;
     private volatile long tick; // nie rośnie podczas pauzy
     public volatile boolean paused;
@@ -93,6 +94,7 @@ public class Miner {
         paused = false;
         gained = 0;
         startTick = tick;
+        targets = Sector.current().dropSet();
         unloads = 0;
         progress = -1;
         summaryUntil = 0;
@@ -455,13 +457,13 @@ public class Miner {
     }
 
     // ---------- ekwipunek, ender chest, skrzynie ----------
-    private static boolean isTarget(ItemStack s) {
-        return !s.isEmpty() && BuiltInRegistries.ITEM.getKey(s.getItem()).toString().equals(AutoKopanie.config.item);
+    private boolean isTarget(ItemStack s) {
+        return !s.isEmpty() && targets.contains(BuiltInRegistries.ITEM.getKey(s.getItem()).toString());
     }
 
     private int count() {
         return get(() -> player().getInventory().getNonEquipmentItems().stream()
-                .filter(Miner::isTarget).mapToInt(ItemStack::getCount).sum());
+                .filter(this::isTarget).mapToInt(ItemStack::getCount).sum());
     }
 
     private boolean inventoryFull() {

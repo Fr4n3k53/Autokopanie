@@ -12,14 +12,20 @@ import org.lwjgl.glfw.GLFW;
 public class AutoKopanie implements ClientModInitializer {
     public static Config config;
     public static final Miner miner = new Miner();
+    private static KeyMapping gui, toggle, pause;
+
+    /** Aktualnie przypisane klawisze, prosto z ustawień sterowania. */
+    public static String guiKey() { return gui.getTranslatedKeyMessage().getString(); }
+    public static String toggleKey() { return toggle.getTranslatedKeyMessage().getString(); }
+    public static String pauseKey() { return pause.getTranslatedKeyMessage().getString(); }
 
     @Override
     public void onInitializeClient() {
         config = Config.load();
         KeyMapping.Category cat = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("autokopanie", "main"));
-        KeyMapping gui = key("gui", GLFW.GLFW_KEY_RIGHT_SHIFT, cat);
-        KeyMapping toggle = key("toggle", GLFW.GLFW_KEY_K, cat);
-        KeyMapping pause = key("pause", GLFW.GLFW_KEY_P, cat);
+        gui = key("gui", GLFW.GLFW_KEY_RIGHT_SHIFT, cat);
+        toggle = key("toggle", GLFW.GLFW_KEY_K, cat);
+        pause = key("pause", GLFW.GLFW_KEY_P, cat);
 
         ClientTickEvents.START_CLIENT_TICK.register(mc -> miner.applyKeys());
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
