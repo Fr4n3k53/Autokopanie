@@ -16,6 +16,7 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.block.state.BlockState;
@@ -385,6 +386,33 @@ public class Miner {
         });
     }
 
+    /** Czy w odległości 1-2 bloków w stronę d jest coś, czego nie da się wykopać (bedrock). */
+    private boolean bedrockAhead(Direction d) {
+        return get(() -> {
+            BlockPos at = BlockPos.containing(player().getX(), player().getY() + 0.01, player().getZ());
+            for (int i = 1; i <= 2; i++) {
+                for (BlockPos b : new BlockPos[]{at.relative(d, i), at.relative(d, i).above()}) {
+                    BlockState st = mc.level.getBlockState(b);
+                    if (!st.isAir() && st.getFluidState().isEmpty() && st.getDestroySpeed(mc.level, b) < 0) return true;
+                }
+            }
+            return false;
+        });
+    }
+
+    /** Drabinka tam, gdzie stoi postać, albo blok dalej w stronę d. */
+    private boolean ladderAt(Direction d) {
+        return get(() -> {
+            BlockPos at = BlockPos.containing(player().getX(), player().getY() + 0.01, player().getZ());
+            for (int i = 0; i <= 1; i++) {
+                BlockPos b = at.relative(d, i);
+                if (mc.level.getBlockState(b).getBlock() instanceof LadderBlock
+                        || mc.level.getBlockState(b.above()).getBlock() instanceof LadderBlock) return true;
+            }
+            return false;
+        });
+    }
+
     private boolean lavaAround(BlockPos p) {
         if (!AutoKopanie.config.safety) return false;
         for (Direction d : Direction.values()) if (lava(p.relative(d))) return true;
@@ -436,6 +464,7 @@ public class Miner {
         Vec3 last = get(() -> player().position());
         for (int i = 0, stuck = 0; i < 600 && stuck < 20; i++) {
             if (atLimit(move) || danger(move)) break;
+            if (k == mc.options.keyDown && AutoKopanie.config.ladderTurn && ladderAt(move)) break;
             if (AutoKopanie.config.safety && get(() -> player().getY()) < baseY - 1.5) {
                 say("Spadłem niżej, zatrzymuję");
                 notice("§cSpadek! Zatrzymuję");
@@ -448,7 +477,11 @@ public class Miner {
             key(k, true);
             turn(yaw, pitch, 1);
             trackGain();
-            if (stopWhenDepleted && tick - lastGain >= AutoKopanie.config.noGainMs / 50) { depleted = true; break; }
+            if (stopWhenDepleted && tick - lastGain >= AutoKopanie.config.noGainMs / 50) {
+                // brak dropu to za mało: do rogu dopiero, gdy przed nosem jest bedrock
+                if (!AutoKopanie.config.bedrockCheck || bedrockAhead(dir1)) { depleted = true; break; }
+                lastGain = tick;
+            }
             waitTicks(1);
             Vec3 now = get(() -> player().position());
             stuck = Math.abs(now.x - last.x) + Math.abs(now.z - last.z) < 0.02 ? stuck + 1 : 0;

@@ -21,7 +21,7 @@ public class Config {
     public int dropDepth = 7, corridor = 32, maxLane = 32;
     public int noGainMs = 750, warmupTicks = 30, stepTicks = 6, settleTicks = 4, laneWidth = 1;
     public int stopMinutes = 0, stopItems = 0, stopDurability = 0;
-    public boolean alwaysCooldown = true;
+    public boolean alwaysCooldown = true, bedrockCheck = true, ladderTurn = true;
     public boolean skipFull = false, safety = true, radar = true, trail = true;
     public int unloadRadius = 10, chestCooldownMin = 10;
     public String item = "minecraft:raw_gold";
