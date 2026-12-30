@@ -3,6 +3,8 @@ package pl.autokopanie;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -37,8 +39,45 @@ public class Miner {
     public volatile boolean paused;
     public volatile String status = "";
     public volatile int gained;
+    private volatile long endTick;
     private long startTick, lastFeed, lastFix, lastEc, lastCommand;
     private double minX, maxX, minZ, maxZ; // zajęty obszar w bieżącym etapie
+
+    // ---------- dane dla nakładki ----------
+    public volatile String notice = "";
+    public volatile long noticeUntil, summaryUntil;
+    public volatile float progress = -1;
+    public volatile int fixes, unloads;
+    private final int[] history = new int[30];
+    private volatile long historySlot;
+
+    public int[] history() {
+        synchronized (history) {
+            advanceHistory();
+            int[] out = new int[history.length];
+            for (int i = 0; i < out.length; i++)
+                out[i] = history[(int) Math.floorMod(historySlot - out.length + 1 + i, (long) out.length)];
+            return out;
+        }
+    }
+
+    private void advanceHistory() {
+        long slot = (tick - startTick) / 200;
+        while (historySlot < slot) history[(int) (++historySlot % history.length)] = 0;
+    }
+
+    private void addHistory(int amount) {
+        synchronized (history) {
+            advanceHistory();
+            history[(int) (historySlot % history.length)] += amount;
+        }
+    }
+
+    private void notice(String text) {
+        notice = text;
+        noticeUntil = System.currentTimeMillis() + 4000;
+        mc.execute(() -> mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_PLING, 1.0f)));
+    }
 
     // ---------- sterowanie ----------
     public boolean isRunning() { return thread != null; }
@@ -55,6 +94,10 @@ public class Miner {
         paused = false;
         gained = 0;
         startTick = tick;
+        fixes = unloads = 0;
+        progress = -1;
+        summaryUntil = 0;
+        synchronized (history) { Arrays.fill(history, 0); historySlot = 0; }
         lastFeed = lastFix = lastEc = lastCommand = -100_000;
         Thread t = new Thread(this::script, "autokopanie");
         t.setDaemon(true);
@@ -63,12 +106,12 @@ public class Miner {
     }
 
     public String time() {
-        long s = (tick - startTick) / 20; // bez czasu pauzy
+        long s = ((thread != null ? tick : endTick) - startTick) / 20; // bez czasu pauzy
         return String.format("%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
     }
 
     public int perHour() {
-        long t = tick - startTick;
+        long t = (thread != null ? tick : endTick) - startTick;
         return t < 200 ? 0 : (int) (gained * 72_000L / t);
     }
 
@@ -144,6 +187,7 @@ public class Miner {
     private boolean lava(BlockPos p) {
         if (!state(p).getFluidState().is(FluidTags.LAVA)) return false;
         say("§cSTOP: lawa na " + p.toShortString());
+        notice("§cSTOP: lawa!");
         return true;
     }
 
@@ -180,7 +224,10 @@ public class Miner {
         } finally {
             mc.execute(() -> {
                 releaseKeys();
+                endTick = tick;
                 thread = null;
+                summaryUntil = System.currentTimeMillis() + 10_000;
+                if (System.currentTimeMillis() >= noticeUntil) notice("AutoKopanie zatrzymane");
                 say("Wyłączone");
             });
         }
@@ -221,6 +268,7 @@ public class Miner {
         key(mc.options.keyShift, false);
 
         status = "Tunel";
+        progress = 0;
         BlockPos anchor = feet();
         for (int i = 0; i < c.corridor; i++) {
             BlockPos axis = anchor.relative(dir, i);
@@ -231,6 +279,7 @@ public class Miner {
                 for (BlockPos b : slice) clear &= mine(b);
                 if (clear) break;
             }
+            progress = (i + 1f) / c.corridor;
             if (i + 1 < c.corridor) stepTo(axis, yaw);
         }
         key(mc.options.keyUp, true);
@@ -262,7 +311,7 @@ public class Miner {
 
     private void trackGain() {
         int now = count();
-        if (now > lastCount) { gained += now - lastCount; lastGain = tick; }
+        if (now > lastCount) { gained += now - lastCount; addHistory(now - lastCount); lastGain = tick; }
         lastCount = now;
     }
 
@@ -309,6 +358,7 @@ public class Miner {
 
     private void macro1() {
         status = "Kopanie (etap 1)";
+        progress = -1;
         depleted = false;
         turn(180, 15, 1);
         waitTicks(20);
@@ -413,6 +463,7 @@ public class Miner {
                         .anyMatch(s -> s.is(ItemTags.PICKAXES) && needsRepair(s, limit)));
         if (!timer && !worn) return;
         lastFix = lastCommand = tick;
+        fixes++;
         say("Naprawiam: /" + c.cmdFix);
         command(c.cmdFix, 0);
     }
@@ -480,9 +531,11 @@ public class Miner {
 
     private void goUnload() {
         Config c = AutoKopanie.config;
-        if (!c.unload) { say("Ekwipunek i ender chest pełne"); throw new Stop(); }
+        if (!c.unload) { say("Ekwipunek i ender chest pełne"); notice("§cEkwipunek i ender chest pełne"); throw new Stop(); }
         String previous = status;
         status = "Rozładunek";
+        unloads++;
+        notice("Ekwipunek pełny, rozładunek");
         float yaw = get(() -> player().getYRot()), pitch = get(() -> player().getXRot());
         waitTicks(20);
         command(c.cmdSetHome, 40);
@@ -527,6 +580,7 @@ public class Miner {
             opens++;
             if (!goToChest(chest)) {
                 say("Nie mogę dojść do skrzyni " + chest.toShortString() + ", pomijam");
+                notice("§eSkrzynia niedostępna, pomijam");
                 cooldowns.put(chest, System.currentTimeMillis() - 540_000); // ponów za minutę
                 continue;
             }

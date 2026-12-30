@@ -6,6 +6,8 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
@@ -19,6 +21,7 @@ public class MinerScreen extends Screen {
     private static int tab;
     private final List<String[]> labels = new ArrayList<>(); // {tekst, x, y}
     private int left, top;
+    private final long opened = System.currentTimeMillis();
 
     public MinerScreen() {
         super(Component.literal("AutoKopanie"));
@@ -47,6 +50,10 @@ public class MinerScreen extends Screen {
                 c.hudCorner = (c.hudCorner + 1) & 3;
                 x.setMessage(Component.literal("HUD: " + CORNERS[c.hudCorner]));
             }).bounds(left + 10, y + 48, 147, 20).build());
+            addRenderableWidget(Button.builder(Component.literal("Motyw: " + Hud.THEMES[c.theme & 3]), x -> {
+                c.theme = (c.theme + 1) & 3;
+                x.setMessage(Component.literal("Motyw: " + Hud.THEMES[c.theme]));
+            }).bounds(left + 10, y + 72, 147, 20).build());
             slider(y, "Głębokość", 1, 30, c.dropDepth, v -> c.dropDepth = v);
             slider(y + 24, "Długość tunelu", 4, 128, c.corridor, v -> c.corridor = v);
             slider(y + 48, "Maks. pas (bloki)", 4, 64, c.maxLane, v -> c.maxLane = v);
@@ -119,28 +126,45 @@ public class MinerScreen extends Screen {
         });
     }
 
+    /** Przesunięcie panelu przy otwieraniu (ease-out, 220 ms). */
+    private float slide() {
+        float t = Math.min(1f, (System.currentTimeMillis() - opened) / 220f);
+        return (1 - t) * (1 - t) * (1 - t) * 40;
+    }
+
     @Override
     public void extractBackground(GuiGraphicsExtractor g, int mx, int my, float delta) {
         super.extractBackground(g, mx, my, delta);
-        g.fill(left, top, left + W, top + H, 0xE0141418);
-        g.fill(left, top, left + W, top + 24, 0xFF2A2218);
-        g.fill(left, top + 24, left + W, top + 26, 0xFFFFB828);
+        g.pose().pushMatrix();
+        g.pose().translate(0, slide());
+        Hud.card(g, left, top, W, H);
+        g.fill(left + 1, top + 2, left + W - 1, top + 26, 0xFF1D1D26);
+        g.fill(left + 1, top + 26, left + W - 1, top + 27, Hud.accent());
+        int shine = (int) (System.currentTimeMillis() / 8 % (W + 80)) - 80; // błysk na linii
+        g.fill(left + Math.max(1, shine), top + 26, left + Math.max(1, Math.min(W - 1, shine + 60)), top + 27, 0xFFFFFFFF);
+        g.item(new ItemStack(Items.GOLDEN_PICKAXE), left + 8, top + 5);
+        g.item(new ItemStack(Items.RAW_GOLD), left + W - 24, top + 5);
+        g.pose().popMatrix();
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
+        g.pose().pushMatrix();
+        g.pose().translate(0, slide());
         super.extractRenderState(g, mx, my, delta);
         Miner m = AutoKopanie.miner;
-        g.centeredText(font, "⛏ AUTOKOPANIE ⛏", width / 2, top + 8, 0xFFFFD84A);
+        g.centeredText(font, "A U T O K O P A N I E", width / 2, top + 9, Hud.accent());
         for (String[] l : labels)
             g.text(font, l[0], Integer.parseInt(l[1]), Integer.parseInt(l[2]), 0xFFAAAAAA);
-        if (tab == 2) return;
+        if (tab != 2) {
         String state = !m.isRunning() ? "§7Wyłączone" : (m.paused ? "§ePauza" : "§a" + m.status);
         g.text(font, "Status: " + state, left + 10, top + 53, 0xFFFFFFFF);
         if (m.isRunning()) {
             g.text(font, "Czas: " + m.time() + "   Zdobyte: " + m.gained + "   Na godzinę: " + m.perHour(),
                     left + 10, top + H - 46, 0xFFAAAAAA);
         }
+        }
+        g.pose().popMatrix();
     }
 
     @Override

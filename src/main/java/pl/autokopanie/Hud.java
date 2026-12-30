@@ -1,0 +1,93 @@
+package pl.autokopanie;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+
+/** Cały wygląd nakładki: karta w grze, baner powiadomień i podsumowanie. */
+public final class Hud {
+    public static final String[] THEMES = {"Złoto", "Szmaragd", "Diament", "Ametyst"};
+    private static final int[] ACCENTS = {0xFFFFC233, 0xFF3BE38A, 0xFF4FD8FF, 0xFFC38BFF};
+
+    public static int accent() {
+        return ACCENTS[AutoKopanie.config.theme & 3];
+    }
+
+    public static void card(GuiGraphicsExtractor g, int x, int y, int w, int h) {
+        g.fill(x + 2, y + 3, x + w + 2, y + h + 3, 0x60000000); // cień
+        g.fill(x + 1, y, x + w - 1, y + h, 0xE8121218);
+        g.fill(x, y + 1, x + 1, y + h - 1, 0xE8121218);
+        g.fill(x + w - 1, y + 1, x + w, y + h - 1, 0xE8121218);
+        g.fill(x + 1, y, x + w - 1, y + 2, accent());
+    }
+
+    private static void bar(GuiGraphicsExtractor g, Font font, int x, int y, String name, float value, int color) {
+        value = Math.clamp(value, 0f, 1f);
+        g.text(font, name, x, y, 0xFF9A9AA8);
+        g.fill(x + 40, y + 1, x + 140, y + 7, 0xFF2C2C36);
+        g.fill(x + 40, y + 1, x + 40 + Math.round(100 * value), y + 7, color);
+        g.text(font, Math.round(value * 100) + "%", x + 146, y, 0xFFFFFFFF);
+    }
+
+    private static int health(float v) {
+        return v > 0.6f ? 0xFF40E070 : v > 0.3f ? 0xFFFFB020 : 0xFFFF5050;
+    }
+
+    public static void draw(GuiGraphicsExtractor g) {
+        Minecraft mc = Minecraft.getInstance();
+        Config c = AutoKopanie.config;
+        Miner m = AutoKopanie.miner;
+        if (!c.hud || mc.player == null) return;
+        Font font = mc.font;
+        long now = System.currentTimeMillis();
+
+        if (now < m.noticeUntil) {
+            int w = font.width(m.notice) + 24, x = (g.guiWidth() - w) / 2;
+            card(g, x, 24, w, 22);
+            g.centeredText(font, m.notice, g.guiWidth() / 2, 32, 0xFFFFFFFF);
+        }
+
+        boolean summary = !m.isRunning() && now < m.summaryUntil;
+        if (!m.isRunning() && !summary) return;
+
+        int w = 196, h = summary ? 66 : 132;
+        int x = c.hudCorner % 2 == 0 ? 5 : g.guiWidth() - w - 5;
+        int y = c.hudCorner < 2 ? 5 : g.guiHeight() - h - 6;
+        card(g, x, y, w, h);
+        g.item(new ItemStack(Items.GOLDEN_PICKAXE), x + 6, y + 6);
+        g.text(font, summary ? "Podsumowanie" : "AutoKopanie", x + 26, y + 10, accent());
+        g.text(font, m.time(), x + w - 7 - font.width(m.time()), y + 10, 0xFFCCCCD6);
+
+        g.item(new ItemStack(Items.RAW_GOLD), x + 6, y + 24);
+        g.text(font, m.gained + " szt.", x + 26, y + 29, 0xFFFFFFFF);
+        String rate = m.perHour() + "/h";
+        g.text(font, rate, x + w - 7 - font.width(rate), y + 29, accent());
+        String counters = "Naprawy: " + m.fixes + "   Rozładunki: " + m.unloads;
+        if (summary) {
+            g.text(font, counters, x + 7, y + 48, 0xFF9A9AA8);
+            return;
+        }
+
+        g.text(font, m.paused ? "⏸ PAUZA" : "▶ " + m.status, x + 7, y + 44, m.paused ? 0xFFFFB020 : 0xFFFFFFFF);
+        if (m.progress >= 0) bar(g, font, x + 7, y + 56, "Etap", m.progress, accent());
+        else g.text(font, counters, x + 7, y + 56, 0xFF9A9AA8);
+        ItemStack tool = mc.player.getMainHandItem();
+        float dur = tool.isDamageableItem() ? 1f - tool.getDamageValue() / (float) tool.getMaxDamage() : 0;
+        float food = mc.player.getFoodData().getFoodLevel() / 20f;
+        bar(g, font, x + 7, y + 68, "Kilof", dur, health(dur));
+        bar(g, font, x + 7, y + 80, "Głód", food, health(food));
+
+        // wykres: przyrost w kolejnych 10-sekundowych przedziałach (ostatnie 5 minut)
+        int[] data = m.history();
+        int max = 1;
+        for (int v : data) max = Math.max(max, v);
+        g.fill(x + 7, y + 94, x + w - 9, y + 120, 0xFF1B1B23);
+        for (int i = 0; i < data.length; i++) {
+            int bh = Math.round(24f * data[i] / max);
+            g.fill(x + 7 + i * 6, y + 119 - bh, x + 12 + i * 6, y + 119, accent());
+        }
+        g.text(font, "K stop · P pauza · RShift panel", x + 7, y + 122, 0xFF6E6E7A);
+    }
+}
