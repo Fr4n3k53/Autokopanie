@@ -2,7 +2,7 @@ name: Build Mod
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches: [ main, poprawki ]
 jobs:
   build:
     runs-on: ubuntu-latest
