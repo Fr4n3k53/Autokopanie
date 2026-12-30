@@ -67,6 +67,11 @@ public final class Hud {
 
         boolean summary = !m.isRunning() && now < m.summaryUntil;
         if (!m.isRunning() && !summary) return;
+        if (m.isRunning() && c.radar) {
+            int rx = c.hudX < 0.5f ? x(g.guiWidth()) + W + 4 : x(g.guiWidth()) - Radar.SIZE - 4;
+            int ry = c.hudY < 0.5f ? y(g.guiHeight()) : y(g.guiHeight()) + height() - Radar.SIZE;
+            if (rx >= 0 && rx + Radar.SIZE <= g.guiWidth()) Radar.draw(g, rx, ry);
+        }
         if (mc.gui.screen() instanceof HudEditScreen) return;
 
         int w = W, h = summary ? 66 : height();

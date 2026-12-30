@@ -7,6 +7,7 @@ import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.tags.FluidTags;
@@ -83,6 +84,14 @@ public class Miner {
         if (AutoKopanie.config.sounds) mc.execute(() -> mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_PLING, 1.0f)));
     }
 
+    // ---------- mapa ----------
+    public final Set<Long> visited = ConcurrentHashMap.newKeySet();
+    public final Set<Long> hazards = ConcurrentHashMap.newKeySet();
+    public final Set<Long> chestMarks = ConcurrentHashMap.newKeySet();
+    private double baseY;
+
+    public static long column(int x, int z) { return ((long) x << 32) ^ (z & 0xFFFFFFFFL); }
+
     // ---------- sterowanie ----------
     public boolean isRunning() { return thread != null; }
 
@@ -104,6 +113,9 @@ public class Miner {
         dir1 = direction(AutoKopanie.config.dir1);
         unloads = 0;
         progress = -1;
+        visited.clear();
+        hazards.clear();
+        chestMarks.clear();
         summaryUntil = 0;
         synchronized (history) { Arrays.fill(history, 0); historySlot = 0; }
         lastEc = -100_000;
@@ -135,6 +147,8 @@ public class Miner {
 
     public void onTick() {
         if (mc.player == null) stopping = true;
+        if (isRunning() && mc.player != null)
+            visited.add(column(mc.player.getBlockX(), mc.player.getBlockZ()));
         synchronized (lock) {
             if (!blocked()) tick++;
             lock.notifyAll();
@@ -274,7 +288,8 @@ public class Miner {
         key(mc.options.keyShift, c.sneak);
         for (int guard = 0; guard < c.dropDepth * 4 && feet().getY() > goal; guard++) {
             BlockPos below = new BlockPos(start.getX(), feet().getY() - 1, start.getZ());
-            if (lava(below)) throw new Stop();
+            if (lavaAround(below)) throw new Stop();
+            if (holeUnder(below)) { notice("§eDziura pod spodem, dalej nie schodzę"); break; }
             mine(below);
             waitTicks(2);
         }
@@ -285,6 +300,7 @@ public class Miner {
         BlockPos anchor = feet();
         for (int i = 0; i < c.corridor; i++) {
             BlockPos axis = anchor.relative(dir, i);
+            if (holeUnder(axis) || lava(axis.below())) { notice("§eDziura w korytarzu, kończę tunel"); break; }
             // wężykiem od skrajnej kolumny do osi: dół-góra, góra-dół, ...
             List<BlockPos> slice = new ArrayList<>();
             for (int w = c.tunnelWidth - 1, n = 0; w >= 0; w--, n++)
@@ -292,7 +308,10 @@ public class Miner {
                     slice.add(axis.relative(side, w).above(n % 2 == 0 ? h : c.tunnelHeight - 1 - h));
             for (int attempt = 0; attempt < 3; attempt++) {
                 boolean clear = true;
-                for (BlockPos b : slice) clear &= mine(b);
+                for (BlockPos b : slice) {
+                    if (solid(b) && lavaAround(b)) throw new Stop();
+                    clear &= mine(b);
+                }
                 if (clear) break;
             }
             progress = (i + 1f) / c.corridor;
@@ -331,11 +350,55 @@ public class Miner {
         lastCount = now;
     }
 
+    // ---------- bezpieczeństwo ----------
+    /** true, gdy tuż przed postacią w stronę d jest lawa, dziura albo niezniszczalna ściana. */
+    private boolean danger(Direction d) {
+        if (!AutoKopanie.config.safety) return false;
+        return get(() -> {
+            Vec3 p = player().position();
+            BlockPos next = BlockPos.containing(p.x + d.getStepX() * 0.8, p.y + 0.01, p.z + d.getStepZ() * 0.8);
+            String what = null;
+            for (BlockPos b : new BlockPos[]{next, next.above(), next.below()}) {
+                if (mc.level.getBlockState(b).getFluidState().is(FluidTags.LAVA)) what = "lawa";
+            }
+            if (what == null && passable(next) && passable(next.below()) && passable(next.below(2))) what = "dziura";
+            boolean wall = false;
+            for (BlockPos b : new BlockPos[]{next, next.above()}) {
+                BlockState st = mc.level.getBlockState(b);
+                if (!st.isAir() && st.getFluidState().isEmpty() && st.getDestroySpeed(mc.level, b) < 0) wall = true;
+            }
+            if (what == null) return wall;
+            if (hazards.add(column(next.getX(), next.getZ()))) notice("§eOmijam: " + what);
+            return true;
+        });
+    }
+
+    private boolean lavaAround(BlockPos p) {
+        if (!AutoKopanie.config.safety) return false;
+        for (Direction d : Direction.values()) if (lava(p.relative(d))) return true;
+        return false;
+    }
+
+    private boolean holeUnder(BlockPos floorCell) {
+        return AutoKopanie.config.safety && get(() -> passable(floorCell.below()) && passable(floorCell.below(2)));
+    }
+
+    /** Kropki pokazujące, którędy bot zaraz pójdzie (tylko u Ciebie, to cząsteczki). */
+    private void trail(Direction d) {
+        if (!AutoKopanie.config.trail || tick % 5 != 0) return;
+        run(() -> {
+            Vec3 p = player().position();
+            for (int i = 1; i <= 8; i++)
+                mc.level.addParticle(ParticleTypes.END_ROD, p.x + d.getStepX() * i, p.y + 0.15, p.z + d.getStepZ() * i, 0, 0, 0);
+        });
+    }
+
     // ---------- limit obszaru ----------
     private void resetBox() {
         Vec3 p = get(() -> player().position());
         minX = maxX = p.x;
         minZ = maxZ = p.z;
+        baseY = p.y;
     }
 
     /** true, gdy kolejny krok w stronę d rozszerzyłby obszar ponad limit bloków. */
@@ -360,7 +423,13 @@ public class Miner {
     private void lane(KeyMapping k, Direction move, float yaw, float pitch, boolean stopWhenDepleted) {
         Vec3 last = get(() -> player().position());
         for (int i = 0, stuck = 0; i < 600 && stuck < 20; i++) {
-            if (atLimit(move)) break;
+            if (atLimit(move) || danger(move)) break;
+            if (AutoKopanie.config.safety && get(() -> player().getY()) < baseY - 1.5) {
+                say("Spadłem niżej, zatrzymuję");
+                notice("§cSpadek! Zatrzymuję");
+                throw new Stop();
+            }
+            trail(move);
             checkStops();
             if (i % 10 == 0) storeIfFull();
             key(mc.options.keyAttack, true);
@@ -409,7 +478,7 @@ public class Miner {
         for (int lanes = 1; ; lanes++) {
             lane(right ? mc.options.keyRight : mc.options.keyLeft,
                     right ? dir1.getClockWise() : dir1.getCounterClockWise(), yaw, c.pitch1, true);
-            if (depleted || (c.lanes1 > 0 && lanes >= c.lanes1) || atLimit(dir1)) break;
+            if (depleted || (c.lanes1 > 0 && lanes >= c.lanes1) || atLimit(dir1) || danger(dir1)) break;
             stepForward();
             lastGain = tick;
             right = !right;
@@ -426,7 +495,8 @@ public class Miner {
         resetBox();
         key(mc.options.keyUp, true);
         Vec3 last = get(() -> player().position());
-        for (int i = 0, stuck = 0; i < 400 && stuck < 8 && !atLimit(d); i++) {
+        for (int i = 0, stuck = 0; i < 400 && stuck < 8 && !atLimit(d) && !danger(d); i++) {
+            trail(d);
             turn(yaw, 0, 1);
             waitTicks(1);
             Vec3 now = get(() -> player().position());
@@ -461,6 +531,10 @@ public class Miner {
             if (atLimit(side)) {
                 if (c.stopAtEnd) break;
                 side = side.getOpposite(); // koniec obszaru: wracamy pasami
+            }
+            if (danger(side)) {
+                side = side.getOpposite();
+                if (danger(side)) { notice("§cBrak bezpiecznego przejścia"); break; }
             }
             boolean toRight = side == forward.getClockWise();
             stepSide(side, toRight ? mc.options.keyRight : mc.options.keyLeft, toRight ? mc.options.keyLeft : mc.options.keyRight);
@@ -570,6 +644,7 @@ public class Miner {
         status = "Rozładunek";
         unloads++;
         notice("Ekwipunek pełny, rozładunek");
+        Vec3 home = get(() -> player().position());
         float yaw = get(() -> player().getYRot()), pitch = get(() -> player().getXRot());
         waitTicks(20);
         command(c.cmdSetHome, 40);
@@ -577,6 +652,14 @@ public class Miner {
         unloadToChests();
         waitTicks(25);
         command(c.cmdHome, 100);
+        if (c.safety && get(() -> player().position().distanceTo(home)) > 4) {
+            command(c.cmdHome, 160);
+            if (get(() -> player().position().distanceTo(home)) > 4) {
+                say("Powrót nie zadziałał. Dom zostaje zapisany, zatrzymuję.");
+                notice("§cNie wróciłem do kopalni!");
+                throw new Stop();
+            }
+        }
         key(mc.options.keyUp, true); // 1 tick do przodu po teleporcie, jak w skrypcie
         waitTicks(1);
         key(mc.options.keyUp, false);
@@ -595,6 +678,7 @@ public class Miner {
                 if (id.equals(AutoKopanie.config.chestBlock)) found.add(p.immutable());
             }
             found.sort(Comparator.comparingDouble(p -> p.distSqr(o)));
+            for (BlockPos p : found) chestMarks.add(column(p.getX(), p.getZ()));
             return found;
         });
     }
@@ -722,6 +806,10 @@ public class Miner {
             List<BlockPos> path = findPath(feet(), chest);
             if (path == null) return false;
             boolean ok = true;
+            if (AutoKopanie.config.trail) run(() -> {
+                for (BlockPos s : path)
+                    mc.level.addParticle(ParticleTypes.END_ROD, s.getX() + 0.5, s.getY() + 0.2, s.getZ() + 0.5, 0, 0, 0);
+            });
             for (BlockPos step : path) {
                 if (!walkStep(step)) { ok = false; break; }
             }

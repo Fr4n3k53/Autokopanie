@@ -94,6 +94,7 @@ public class MinerScreen extends Screen {
                 toggle(x2, y + 66, "Stop na końcu", "NIE = wracaj pasami w kółko", () -> c.stopAtEnd, () -> c.stopAtEnd = !c.stopAtEnd);
             }
             case 5 -> {
+                toggle(x1, y + 22, "Omijaj zagrożenia", "Dziury, lawa, bedrock, spadek i nieudany powrót", () -> c.safety, () -> c.safety = !c.safety);
                 slider(x1, y, "Rozgrzewka", " t", "Ticki kopania przed ruszeniem, oba etapy (20 t = 1 s)", 0, 60, c.warmupTicks, v -> c.warmupTicks = v);
                 slider(x2, y, "Stop po", " min", "0 = bez limitu czasu", 0, 240, c.stopMinutes, v -> c.stopMinutes = v);
                 slider(x2, y + 22, "Cel", " szt.", "Zatrzymaj po tylu sztukach (0 = wył)", 0, 5000, c.stopItems, v -> c.stopItems = v);
@@ -129,6 +130,8 @@ public class MinerScreen extends Screen {
                 toggle(x1, y + 22, "Wykres", "Wykres zdobyczy na HUD", () -> c.graph, () -> c.graph = !c.graph);
                 toggle(x1, y + 44, "Powiadomienia", "Banery na górze ekranu", () -> c.notices, () -> c.notices = !c.notices);
                 toggle(x1, y + 66, "Dźwięki", "Sygnał przy powiadomieniu", () -> c.sounds, () -> c.sounds = !c.sounds);
+                toggle(x2, y + 44, "Radar", "Mapa obok HUD: ślad, zagrożenia, skrzynie", () -> c.radar, () -> c.radar = !c.radar);
+                toggle(x2, y + 66, "Tor w świecie", "Świecące kropki pokazują trasę bota", () -> c.trail, () -> c.trail = !c.trail);
                 button(x2, y, col, "Ustaw pozycję HUD", "Przeciągnij nakładkę myszką", () -> {
                     c.save();
                     minecraft.gui.setScreen(new HudEditScreen());

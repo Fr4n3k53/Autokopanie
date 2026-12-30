@@ -1,7 +1,7 @@
 # Sztolnia (Fabric, Minecraft 26.2)
 
 Budowanie (wymaga JDK 25 i internetu): `gradlew.bat build` (Windows) lub `./gradlew build`.
-Gotowy plik: `build/libs/sztolnia-8.1.0.jar` (nie ten z "-sources").
+Gotowy plik: `build/libs/sztolnia-9.0.0.jar` (nie ten z "-sources").
 Bez Javy: wrzuć projekt na GitHub, zakładka Actions zbuduje jar (Artifacts).
 
 Wrzuć jar oraz Fabric API do folderu `mods` (z zainstalowanym Fabric Loader).
