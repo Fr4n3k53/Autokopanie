@@ -10,7 +10,13 @@ public class Config {
     public boolean tunnel = true, phase1 = true, phase2 = true, startRight = false, sneak = true;
     public boolean enderChest = true, unload = true, hud = true, graph = true, sounds = true, notices = true;
     public String sector = "T";
-    public int theme = 0, hudCorner = 0;
+    public int theme = 0;
+    public float hudX = 0, hudY = 0;
+    // kierunki: dir1 0-3 = N,E,S,W, 4 = gdzie patrzę; dir2 0 = w prawo od etapu 1, 1-4 = N,E,S,W; tunnelDir jak dir1
+    public int dir1 = 0, dir2 = 0, tunnelDir = 4;
+    public boolean tunnelRight = false, corner = true, sideLeft2 = false, stopAtEnd = false;
+    public int tunnelWidth = 2, tunnelHeight = 2, depth = 32;
+    public int pitch1 = 15, pitch2 = -90, stepBlocks = 0, lanes1 = 0, lanes2 = 0;
     public int dropDepth = 7, corridor = 32, maxLane = 32;
     public int noGainMs = 750, warmupTicks = 30, stepTicks = 6, settleTicks = 4, laneWidth = 1;
     public int stopMinutes = 0, stopItems = 0, stopDurability = 0;

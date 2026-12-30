@@ -34,6 +34,7 @@ public class Miner {
     private final Map<BlockPos, Long> cooldowns = new HashMap<>();
     private volatile Thread thread;
     private String sessionSector = "";
+    private Direction look = Direction.NORTH, dir1 = Direction.NORTH; // ustalane przy starcie
     private volatile Set<String> targets = Set.of(); // ustalane przy starcie
     private volatile boolean stopping;
     private volatile long tick; // nie rośnie podczas pauzy
@@ -97,6 +98,8 @@ public class Miner {
         startTick = tick;
         targets = Sector.current().dropSet();
         sessionSector = Sector.current().key();
+        look = mc.player.getDirection();
+        dir1 = direction(AutoKopanie.config.dir1);
         unloads = 0;
         progress = -1;
         summaryUntil = 0;
@@ -112,6 +115,10 @@ public class Miner {
         long s = ((thread != null ? tick : endTick) - startTick) / 20; // bez czasu pauzy
         return String.format("%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
     }
+
+    private static final Direction[] COMPASS = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
+
+    private Direction direction(int option) { return option >= 0 && option < 4 ? COMPASS[option] : look; }
 
     public int perHour() {
         long t = (thread != null ? tick : endTick) - startTick;
@@ -255,8 +262,8 @@ public class Miner {
 
     private void tunnel() {
         Config c = AutoKopanie.config;
-        Direction dir = get(() -> player().getDirection());
-        Direction side = dir.getCounterClockWise(); // w lewo od osi
+        Direction dir = direction(c.tunnelDir);
+        Direction side = c.tunnelRight ? dir.getClockWise() : dir.getCounterClockWise();
         float yaw = dir.toYRot();
 
         status = "Zejście";
@@ -276,8 +283,11 @@ public class Miner {
         BlockPos anchor = feet();
         for (int i = 0; i < c.corridor; i++) {
             BlockPos axis = anchor.relative(dir, i);
-            BlockPos left = axis.relative(side);
-            BlockPos[] slice = { left, left.above(), axis.above(), axis };
+            // wężykiem od skrajnej kolumny do osi: dół-góra, góra-dół, ...
+            List<BlockPos> slice = new ArrayList<>();
+            for (int w = c.tunnelWidth - 1, n = 0; w >= 0; w--, n++)
+                for (int h = 0; h < c.tunnelHeight; h++)
+                    slice.add(axis.relative(side, w).above(n % 2 == 0 ? h : c.tunnelHeight - 1 - h));
             for (int attempt = 0; attempt < 3; attempt++) {
                 boolean clear = true;
                 for (BlockPos b : slice) clear &= mine(b);
@@ -326,25 +336,29 @@ public class Miner {
         minZ = maxZ = p.z;
     }
 
-    /** true, gdy kolejny krok w kierunku (dx, dz) rozszerzyłby obszar ponad limit bloków. */
-    private boolean atLimit(int dx, int dz) {
+    /** true, gdy kolejny krok w stronę d rozszerzyłby obszar ponad limit bloków. */
+    private boolean atLimit(Direction d) {
         Vec3 p = get(() -> player().position());
         minX = Math.min(minX, p.x);
         maxX = Math.max(maxX, p.x);
         minZ = Math.min(minZ, p.z);
         maxZ = Math.max(maxZ, p.z);
-        double span = AutoKopanie.config.maxLane - 1.3; // zapas na pęd postaci
-        if (dx > 0) return p.x - minX >= span;
-        if (dx < 0) return maxX - p.x >= span;
-        if (dz > 0) return p.z - minZ >= span;
-        return maxZ - p.z >= span;
+        Config c = AutoKopanie.config;
+        // wzdłuż kierunku etapu 1 liczy się długość, w poprzek szerokość
+        double span = (d.getAxis() == dir1.getAxis() ? c.depth : c.maxLane) - 1.3;
+        return switch (d) {
+            case EAST -> p.x - minX >= span;
+            case WEST -> maxX - p.x >= span;
+            case SOUTH -> p.z - minZ >= span;
+            default -> maxZ - p.z >= span;
+        };
     }
 
     /** Jeden pas: kończy się na limicie bloków, przy zablokowaniu albo po 30 s. */
-    private void lane(KeyMapping k, int dx, float yaw, float pitch, boolean stopWhenDepleted) {
+    private void lane(KeyMapping k, Direction move, float yaw, float pitch, boolean stopWhenDepleted) {
         Vec3 last = get(() -> player().position());
         for (int i = 0, stuck = 0; i < 600 && stuck < 20; i++) {
-            if (atLimit(dx, 0)) break;
+            if (atLimit(move)) break;
             checkStops();
             if (i % 10 == 0) storeIfFull();
             key(mc.options.keyAttack, true);
@@ -354,49 +368,63 @@ public class Miner {
             if (stopWhenDepleted && tick - lastGain >= AutoKopanie.config.noGainMs / 50) { depleted = true; break; }
             waitTicks(1);
             Vec3 now = get(() -> player().position());
-            stuck = Math.abs(now.x - last.x) < 0.02 ? stuck + 1 : 0;
+            stuck = Math.abs(now.x - last.x) + Math.abs(now.z - last.z) < 0.02 ? stuck + 1 : 0;
             last = now;
         }
         key(k, false);
     }
 
+    private static double along(Vec3 p, Direction d) { return p.x * d.getStepX() + p.z * d.getStepZ(); }
+
+    private void stepForward() {
+        Config c = AutoKopanie.config;
+        if (c.stepBlocks == 0) { // po czasie
+            key(mc.options.keyUp, true);
+            waitTicks(c.stepTicks);
+            key(mc.options.keyUp, false);
+        } else { // o zadaną liczbę bloków
+            double goal = along(get(() -> player().position()), dir1) + c.stepBlocks - 0.25;
+            key(mc.options.keyUp, true);
+            for (int i = 0; i < 40 * c.stepBlocks && along(get(() -> player().position()), dir1) < goal; i++) waitTicks(1);
+            key(mc.options.keyUp, false);
+        }
+        waitTicks(c.settleTicks);
+    }
+
     private void macro1() {
+        Config c = AutoKopanie.config;
+        float yaw = dir1.toYRot();
         status = "Kopanie (etap 1)";
         progress = -1;
         depleted = false;
-        turn(180, 15, 1);
+        turn(yaw, c.pitch1, 1);
         waitTicks(20);
         warmup();
         lastCount = count();
         lastGain = tick;
         resetBox();
-        // yaw 180: "lewo" to zachód (-X), "prawo" to wschód (+X), "przód" to -Z
-        KeyMapping side = AutoKopanie.config.startRight ? mc.options.keyRight : mc.options.keyLeft;
-        while (true) {
-            lane(side, side == mc.options.keyLeft ? -1 : 1, 180, 15, true);
-            if (depleted || atLimit(0, -1)) break;
-            key(mc.options.keyUp, true);
-            waitTicks(AutoKopanie.config.stepTicks);
-            key(mc.options.keyUp, false);
-            waitTicks(AutoKopanie.config.settleTicks);
+        boolean right = c.startRight;
+        for (int lanes = 1; ; lanes++) {
+            lane(right ? mc.options.keyRight : mc.options.keyLeft,
+                    right ? dir1.getClockWise() : dir1.getCounterClockWise(), yaw, c.pitch1, true);
+            if (depleted || (c.lanes1 > 0 && lanes >= c.lanes1) || atLimit(dir1)) break;
+            stepForward();
             lastGain = tick;
-            side = side == mc.options.keyLeft ? mc.options.keyRight : mc.options.keyLeft;
+            right = !right;
         }
-        status = "Idę do rogu";
         releaseKeys0();
-        walkUntilWall(180, 0, -1);
-        walkUntilWall(90, -1, 0);
     }
 
     private void releaseKeys0() { run(this::releaseKeys); }
 
-    private void walkUntilWall(float yaw, int dx, int dz) {
+    private void walkUntilWall(Direction d) {
+        float yaw = d.toYRot();
         turn(yaw, 0, 1);
         waitTicks(2);
         resetBox();
         key(mc.options.keyUp, true);
         Vec3 last = get(() -> player().position());
-        for (int i = 0, stuck = 0; i < 200 && stuck < 8 && !atLimit(dx, dz); i++) {
+        for (int i = 0, stuck = 0; i < 400 && stuck < 8 && !atLimit(d); i++) {
             turn(yaw, 0, 1);
             waitTicks(1);
             Vec3 now = get(() -> player().position());
@@ -407,35 +435,48 @@ public class Miner {
         waitTicks(3);
     }
 
-    // ---------- etap 3: kopanie w górę (yaw -90) ----------
+    // ---------- etap 2 ----------
     private void macro2() {
+        Config c = AutoKopanie.config;
+        Direction forward = c.dir2 == 0 ? dir1.getClockWise() : direction(c.dir2 - 1);
+        Direction side = c.sideLeft2 ? forward.getCounterClockWise() : forward.getClockWise();
+        if (c.corner) { // róg, z którego pasy idą w głąb obszaru
+            status = "Idę do rogu";
+            walkUntilWall(side.getOpposite());
+            walkUntilWall(forward.getOpposite());
+        }
         status = "Kopanie (etap 2)";
-        turn(-90, -90, 1);
+        progress = -1;
+        float yaw = forward.toYRot();
+        turn(yaw, c.pitch2, 1);
         warmup();
         lastCount = count();
         resetBox();
-        // yaw -90: "przód" to wschód (+X), "prawo" to +Z
-        KeyMapping k = mc.options.keyUp;
-        int sideDir = 1;
-        while (true) {
-            lane(k, k == mc.options.keyUp ? 1 : -1, -90, -90, false);
-            if (atLimit(0, sideDir)) sideDir = -sideDir; // koniec obszaru: wracamy pasami
-            stepSide(sideDir);
-            k = k == mc.options.keyUp ? mc.options.keyDown : mc.options.keyUp;
+        boolean ahead = true;
+        for (int lanes = 1; ; lanes++) {
+            lane(ahead ? mc.options.keyUp : mc.options.keyDown, ahead ? forward : forward.getOpposite(), yaw, c.pitch2, false);
+            if (c.lanes2 > 0 && lanes >= c.lanes2) break;
+            if (atLimit(side)) {
+                if (c.stopAtEnd) break;
+                side = side.getOpposite(); // koniec obszaru: wracamy pasami
+            }
+            boolean toRight = side == forward.getClockWise();
+            stepSide(side, toRight ? mc.options.keyRight : mc.options.keyLeft, toRight ? mc.options.keyLeft : mc.options.keyRight);
+            ahead = !ahead;
         }
     }
 
-    private void stepSide(int dir) {
+    private void stepSide(Direction d, KeyMapping go, KeyMapping back) {
         int width = AutoKopanie.config.laneWidth;
-        double target = feet().getZ() + 0.5 + dir * width;
-        KeyMapping go = dir > 0 ? mc.options.keyRight : mc.options.keyLeft;
+        BlockPos f = feet();
+        double target = along(new Vec3(f.getX() + 0.5, 0, f.getZ() + 0.5), d) + width;
         key(go, true);
-        for (int i = 0; i < 6 * width && (target - get(() -> player().getZ())) * dir > 0.5; i++) waitTicks(1);
+        for (int i = 0; i < 6 * width && target - along(get(() -> player().position()), d) > 0.5; i++) waitTicks(1);
         key(go, false);
         for (int i = 0; i < 4; i++) {
-            double off = target - get(() -> player().getZ());
+            double off = target - along(get(() -> player().position()), d);
             if (Math.abs(off) <= 0.16) break;
-            KeyMapping nudge = off > 0 ? mc.options.keyRight : mc.options.keyLeft;
+            KeyMapping nudge = off > 0 ? go : back;
             key(nudge, true);
             waitTicks(1);
             key(nudge, false);

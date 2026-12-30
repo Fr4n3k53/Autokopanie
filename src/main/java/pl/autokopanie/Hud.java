@@ -11,6 +11,14 @@ public final class Hud {
     public static final String[] THEMES = {"Złoto", "Szmaragd", "Diament", "Ametyst"};
     private static final int[] ACCENTS = {0xFFFFC233, 0xFF3BE38A, 0xFF4FD8FF, 0xFFC38BFF};
 
+    public static final int W = 196;
+
+    public static int height() { return AutoKopanie.config.graph ? 144 : 116; }
+
+    public static int x(int screenWidth) { return 5 + Math.round(AutoKopanie.config.hudX * Math.max(0, screenWidth - W - 10)); }
+
+    public static int y(int screenHeight) { return 5 + Math.round(AutoKopanie.config.hudY * Math.max(0, screenHeight - height() - 11)); }
+
     public static int accent() {
         return ACCENTS[AutoKopanie.config.theme & 3];
     }
@@ -51,10 +59,10 @@ public final class Hud {
 
         boolean summary = !m.isRunning() && now < m.summaryUntil;
         if (!m.isRunning() && !summary) return;
+        if (mc.gui.screen() instanceof HudEditScreen) return;
 
-        int w = 196, h = summary ? 66 : c.graph ? 144 : 116;
-        int x = c.hudCorner % 2 == 0 ? 5 : g.guiWidth() - w - 5;
-        int y = c.hudCorner < 2 ? 5 : g.guiHeight() - h - 6;
+        int w = W, h = summary ? 66 : height();
+        int x = x(g.guiWidth()), y = y(g.guiHeight());
         card(g, x, y, w, h);
         g.item(new ItemStack(Items.GOLDEN_PICKAXE), x + 6, y + 6);
         g.text(font, summary ? "Podsumowanie" : "AutoKopanie", x + 26, y + 10, accent());

@@ -19,10 +19,11 @@ import java.util.function.IntConsumer;
 
 public class MinerScreen extends Screen {
     private static final int H = 236, SIDE = 84;
-    private static final String[] TABS = {"Sektor", "Kopanie", "Trasa", "Skrzynie", "Komendy", "Wygląd", "Profile", "Statystyki"};
-    private static final String[] HINTS = {"Wybierz, co kopiesz", "Etapy i automatyczny stop", "Jak bot się porusza",
+    private static final String[] TABS = {"Sektor", "Tunel", "Etap 1", "Etap 2", "Stop", "Skrzynie", "Komendy", "Wygląd", "Profile", "Statystyki"};
+    private static final String[] HINTS = {"Wybierz, co kopiesz", "Zejście i korytarz", "Pasy w bok i obszar", "Róg i pasy przód/tył", "Kiedy się zatrzymać",
             "Ender chest i rozładunek", "Komendy i ID", "HUD, motyw, dźwięki", "Zapisz i wczytaj ustawienia", "Ile już wykopałeś"};
-    private static final String[] CORNERS = {"lewy górny", "prawy górny", "lewy dolny", "prawy dolny"};
+    private static final String[] DIR1 = {"północ", "wschód", "południe", "zachód", "gdzie patrzę"};
+    private static final String[] DIR2 = {"auto", "północ", "wschód", "południe", "zachód"};
     private static int tab;
 
     private record Label(String text, int x, int y) {}
@@ -51,7 +52,7 @@ public class MinerScreen extends Screen {
             Button t = Button.builder(Component.literal(TABS[i]), x -> {
                 tab = n;
                 rebuildWidgets();
-            }).bounds(left + 6, top + 30 + i * 21, SIDE - 10, 19).build();
+            }).bounds(left + 6, top + 28 + i * 20, SIDE - 10, 18).build();
             t.active = i != tab;
             addRenderableWidget(t);
         }
@@ -60,32 +61,51 @@ public class MinerScreen extends Screen {
         switch (tab) {
             case 0 -> sectorGrid();
             case 1 -> {
-                toggle(x1, y, "Tunel", "Zejście w dół i tunel 2x2 na start", () -> c.tunnel, () -> c.tunnel = !c.tunnel);
-                toggle(x1, y + 22, "Etap 1", "Pasy w bok, aż przestanie wpadać przedmiot", () -> c.phase1, () -> c.phase1 = !c.phase1);
-                toggle(x1, y + 44, "Etap 2", "Kopanie w górę pasami przód/tył", () -> c.phase2, () -> c.phase2 = !c.phase2);
-                toggle(x1, y + 66, "Kucanie", "Kucaj podczas schodzenia", () -> c.sneak, () -> c.sneak = !c.sneak);
-                toggle(x1, y + 88, "Start w prawo", "Pierwszy pas etapu 1 w prawo", () -> c.startRight, () -> c.startRight = !c.startRight);
-                slider(x2, y, "Stop po", " min", "0 = bez limitu czasu", 0, 240, c.stopMinutes, v -> c.stopMinutes = v);
-                slider(x2, y + 22, "Cel", " szt.", "Zatrzymaj po tylu sztukach (0 = wył)", 0, 5000, c.stopItems, v -> c.stopItems = v);
-                slider(x2, y + 44, "Kilof min", "%", "Zatrzymaj, gdy kilof spadnie poniżej (0 = wył)", 0, 50, c.stopDurability, v -> c.stopDurability = v);
+                toggle(x1, y, "Tunel", "Zejście w dół i korytarz na start", () -> c.tunnel, () -> c.tunnel = !c.tunnel);
+                toggle(x1, y + 22, "Kucanie", "Kucaj podczas schodzenia", () -> c.sneak, () -> c.sneak = !c.sneak);
+                cycle(x1, y + 44, "Kierunek", DIR1, c.tunnelDir, v -> c.tunnelDir = v);
+                toggle(x1, y + 66, "Poszerzaj w prawo", "NIE = w lewo od osi korytarza", () -> c.tunnelRight, () -> c.tunnelRight = !c.tunnelRight);
+                slider(x2, y, "W dół", " bl.", "Ile bloków zejść (0 = bez schodzenia)", 0, 30, c.dropDepth, v -> c.dropDepth = v);
+                slider(x2, y + 22, "Długość", " bl.", "Długość korytarza", 1, 128, c.corridor, v -> c.corridor = v);
+                slider(x2, y + 44, "Szerokość", " bl.", "Szerokość korytarza", 1, 3, c.tunnelWidth, v -> c.tunnelWidth = v);
+                slider(x2, y + 66, "Wysokość", " bl.", "Wysokość korytarza", 1, 4, c.tunnelHeight, v -> c.tunnelHeight = v);
             }
             case 2 -> {
-                slider(x1, y, "Głębokość", "", "Ile bloków w dół na start", 1, 30, c.dropDepth, v -> c.dropDepth = v);
-                slider(x1, y + 22, "Tunel", "", "Długość tunelu", 4, 128, c.corridor, v -> c.corridor = v);
-                slider(x1, y + 44, "Maks. pas", "", "Najdłuższy pas w blokach", 4, 64, c.maxLane, v -> c.maxLane = v);
-                slider(x1, y + 66, "Skok pasa", "", "O ile bloków przesunąć się w etapie 2", 1, 3, c.laneWidth, v -> c.laneWidth = v);
-                slider(x2, y, "Brak dropu", " ms", "Bez nowego przedmiotu (" + Sector.current().name() + ") przez tyle ms: idź do rogu", 250, 3000, c.noGainMs, v -> c.noGainMs = v);
-                slider(x2, y + 22, "Rozgrzewka", " t", "Ticki kopania przed ruszeniem (20 t = 1 s)", 0, 60, c.warmupTicks, v -> c.warmupTicks = v);
-                slider(x2, y + 44, "Krok", " t", "Ticki marszu w przód między pasami", 1, 20, c.stepTicks, v -> c.stepTicks = v);
-                slider(x2, y + 66, "Po kroku", " t", "Przerwa po kroku", 0, 20, c.settleTicks, v -> c.settleTicks = v);
+                toggle(x1, y, "Etap 1", "Pasy w bok, aż przestanie wpadać przedmiot", () -> c.phase1, () -> c.phase1 = !c.phase1);
+                cycle(x1, y + 22, "Patrzy na", DIR1, c.dir1, v -> c.dir1 = v);
+                toggle(x1, y + 44, "Start w prawo", "Pierwszy pas w prawo", () -> c.startRight, () -> c.startRight = !c.startRight);
+                slider(x1, y + 66, "Pochylenie", "°", "Kąt patrzenia: ujemny w górę, dodatni w dół", -90, 90, c.pitch1, v -> c.pitch1 = v);
+                slider(x1, y + 88, "Liczba pasów", "", "0 = do końca obszaru lub braku dropu", 0, 64, c.lanes1, v -> c.lanes1 = v);
+                slider(x2, y, "Szerokość", " bl.", "Szerokość obszaru (w bok)", 2, 64, c.maxLane, v -> c.maxLane = v);
+                slider(x2, y + 22, "Długość", " bl.", "Długość obszaru (w przód)", 2, 64, c.depth, v -> c.depth = v);
+                slider(x2, y + 44, "Krok", " bl.", "Krok w przód w blokach (0 = według ticków)", 0, 5, c.stepBlocks, v -> c.stepBlocks = v);
+                slider(x2, y + 66, "Krok", " t", "Używane, gdy krok w blokach = 0", 1, 20, c.stepTicks, v -> c.stepTicks = v);
+                slider(x2, y + 88, "Brak dropu", " ms", "Bez nowego przedmiotu (" + Sector.current().name() + ") przez tyle ms: koniec etapu", 250, 3000, c.noGainMs, v -> c.noGainMs = v);
             }
             case 3 -> {
+                toggle(x1, y, "Etap 2", "Pasy przód/tył", () -> c.phase2, () -> c.phase2 = !c.phase2);
+                cycle(x1, y + 22, "Patrzy na", DIR2, c.dir2, v -> c.dir2 = v);
+                toggle(x1, y + 44, "Pasy w lewo", "NIE = kolejne pasy w prawo", () -> c.sideLeft2, () -> c.sideLeft2 = !c.sideLeft2);
+                toggle(x1, y + 66, "Idź do rogu", "NIE = zacznij tam, gdzie stoisz", () -> c.corner, () -> c.corner = !c.corner);
+                toggle(x1, y + 88, "Stop na końcu", "NIE = wracaj pasami w kółko", () -> c.stopAtEnd, () -> c.stopAtEnd = !c.stopAtEnd);
+                slider(x2, y, "Pochylenie", "°", "-90 = prosto w górę", -90, 90, c.pitch2, v -> c.pitch2 = v);
+                slider(x2, y + 22, "Skok pasa", " bl.", "Odstęp między pasami", 1, 5, c.laneWidth, v -> c.laneWidth = v);
+                slider(x2, y + 44, "Liczba pasów", "", "0 = bez limitu", 0, 128, c.lanes2, v -> c.lanes2 = v);
+                slider(x2, y + 66, "Rozgrzewka", " t", "Ticki kopania przed ruszeniem (20 t = 1 s)", 0, 60, c.warmupTicks, v -> c.warmupTicks = v);
+                slider(x2, y + 88, "Po kroku", " t", "Przerwa po kroku w etapie 1", 0, 20, c.settleTicks, v -> c.settleTicks = v);
+            }
+            case 4 -> {
+                slider(x1, y, "Czas", " min", "0 = bez limitu czasu", 0, 240, c.stopMinutes, v -> c.stopMinutes = v);
+                slider(x1, y + 22, "Cel", " szt.", "Zatrzymaj po tylu sztukach (0 = wył)", 0, 5000, c.stopItems, v -> c.stopItems = v);
+                slider(x1, y + 44, "Kilof min", "%", "Zatrzymaj, gdy kilof spadnie poniżej (0 = wył)", 0, 50, c.stopDurability, v -> c.stopDurability = v);
+            }
+            case 5 -> {
                 toggle(x1, y, "Ender Chest", "Odkładaj do ender chesta, gdy ekwipunek pełny", () -> c.enderChest, () -> c.enderChest = !c.enderChest);
                 toggle(x1, y + 22, "Rozładunek", "Do skrzyń, gdy ender chest pełny", () -> c.unload, () -> c.unload = !c.unload);
                 slider(x2, y, "Zasięg", "", "Promień szukania skrzyń", 4, 24, c.unloadRadius, v -> c.unloadRadius = v);
                 slider(x2, y + 22, "Powrót", " min", "Po ilu minutach znów otworzyć tę samą skrzynię", 1, 30, c.chestCooldownMin, v -> c.chestCooldownMin = v);
             }
-            case 4 -> {
+            case 6 -> {
                 Sector sector = Sector.current();
                 field(0, 0, "Ender chest", c.cmdEc, v -> c.cmdEc = v);
                 field(1, 0, "Na działkę", c.cmdPlot, v -> c.cmdPlot = v);
@@ -99,15 +119,18 @@ public class MinerScreen extends Screen {
                     c.sector = "*";
                 });
             }
-            case 5 -> {
+            case 7 -> {
                 toggle(x1, y, "HUD", "Nakładka w grze", () -> c.hud, () -> c.hud = !c.hud);
                 toggle(x1, y + 22, "Wykres", "Wykres zdobyczy na HUD", () -> c.graph, () -> c.graph = !c.graph);
                 toggle(x1, y + 44, "Powiadomienia", "Banery na górze ekranu", () -> c.notices, () -> c.notices = !c.notices);
                 toggle(x1, y + 66, "Dźwięki", "Sygnał przy powiadomieniu", () -> c.sounds, () -> c.sounds = !c.sounds);
-                cycle(x2, y, "HUD", CORNERS, c.hudCorner, v -> c.hudCorner = v);
+                button(x2, y, col, "Ustaw pozycję HUD", "Przeciągnij nakładkę myszką", () -> {
+                    c.save();
+                    minecraft.gui.setScreen(new HudEditScreen());
+                });
                 cycle(x2, y + 22, "Motyw", Hud.THEMES, c.theme, v -> c.theme = v);
             }
-            case 6 -> profiles(y);
+            case 8 -> profiles(y);
             default -> button(cx, top + 164, col, "Wyczyść statystyki", "Usuwa całą historię", () -> Stats.clear());
         }
 
@@ -279,7 +302,7 @@ public class MinerScreen extends Screen {
         g.fill(left + 1, top + 2, left + w - 1, top + 25, 0xFF1D1D26);
         g.fill(left + 1, top + 25, left + w - 1, top + 26, Hud.accent());
         g.fill(left + 1, top + 26, left + SIDE, top + H - 1, 0xFF0C0C11);
-        g.fill(left + 1, top + 30 + tab * 21, left + 4, top + 49 + tab * 21, Hud.accent());
+        g.fill(left + 1, top + 28 + tab * 20, left + 4, top + 46 + tab * 20, Hud.accent());
         g.item(new ItemStack(Items.GOLDEN_PICKAXE), left + 6, top + 5);
         g.item(Sector.stack(Sector.current().drops().get(0)), left + w - 22, top + 5);
         g.pose().popMatrix();
@@ -298,8 +321,8 @@ public class MinerScreen extends Screen {
 
         for (Label l : labels) g.text(font, fit(l.text(), cw - 120 > col ? cw - 120 : col), l.x(), l.y(), 0xFFCCCCD6);
         if (tab == 0) drawSectors(g);
-        if (tab == 7) drawStats(g);
-        if (m.isRunning() && tab != 0 && tab != 7)
+        if (tab == 9) drawStats(g);
+        if (m.isRunning() && tab != 0 && tab != 9)
             g.text(font, "Czas " + m.time() + "  ·  " + m.gained + " szt.  ·  " + m.perHour() + "/h", cx, top + H - 50, 0xFF9A9AA8);
 
         String keys = "[" + AutoKopanie.toggleKey() + "] start/stop  [" + AutoKopanie.pauseKey()
