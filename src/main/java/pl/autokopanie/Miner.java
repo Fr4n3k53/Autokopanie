@@ -89,6 +89,7 @@ public class Miner {
     public final Set<Long> hazards = ConcurrentHashMap.newKeySet();
     public final Set<Long> chestMarks = ConcurrentHashMap.newKeySet();
     private double baseY;
+    private boolean firstLane; // od końca tunelu do końca pierwszego pasa etapu 1
 
     public static long column(int x, int z) { return ((long) x << 32) ^ (z & 0xFFFFFFFFL); }
 
@@ -242,8 +243,13 @@ public class Miner {
         try {
             for (int round = 0; ; round++) {
                 Config c = AutoKopanie.config;
-                if (c.tunnel && (round == 0 || c.after2 == 3)) tunnel();
+                firstLane = false;
+                if (c.tunnel && (round == 0 || c.after2 == 3)) {
+                    tunnel();
+                    firstLane = true;
+                }
                 if (c.phase1) macro1();
+                firstLane = false;
                 if (c.phase2) macro2();
                 if (c.after2 < 2) break;
                 checkStops();
@@ -484,6 +490,7 @@ public class Miner {
         for (int lanes = 1; ; lanes++) {
             lane(right ? mc.options.keyRight : mc.options.keyLeft,
                     right ? dir1.getClockWise() : dir1.getCounterClockWise(), yaw, c.pitch1, true);
+            firstLane = false;
             if (depleted || (c.lanes1 > 0 && lanes >= c.lanes1) || atLimit(dir1) || danger(dir1)) break;
             stepForward();
             lastGain = tick;
@@ -682,9 +689,11 @@ public class Miner {
                 throw new Stop();
             }
         }
-        key(mc.options.keyUp, true); // 1 tick do przodu po teleporcie, jak w skrypcie
-        waitTicks(1);
-        key(mc.options.keyUp, false);
+        if (!firstLane) { // 1 tick do przodu po teleporcie, poza pierwszym pasem po tunelu
+            key(mc.options.keyUp, true);
+            waitTicks(1);
+            key(mc.options.keyUp, false);
+        }
         command(c.cmdDelHome, 25);
         turn(yaw, pitch, 1);
         status = previous;
@@ -740,7 +749,7 @@ public class Miner {
             if (full && AutoKopanie.config.skipFull) markFull(chest);
             close();
             // tylko skrzynia, w której skończyło się miejsce, wypada z kolejki; wolna zostaje
-            if (full || left > 0) skipChest(chest, chestCooldown());
+            if (AutoKopanie.config.alwaysCooldown || full || left > 0) skipChest(chest, chestCooldown());
         }
     }
 

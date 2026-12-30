@@ -109,6 +109,7 @@ public class MinerScreen extends Screen {
                     FullChests.clear();
                     rebuildWidgets();
                 });
+                toggle(x2, y + 44, "Zawsze czekaj", "TAK: użytej skrzyni nie otwiera przez czas z suwaka Powrót. NIE: czeka tylko przy pełnej", () -> c.alwaysCooldown, () -> c.alwaysCooldown = !c.alwaysCooldown);
                 slider(x2, y, "Zasięg", "", "Promień szukania skrzyń", 4, 24, c.unloadRadius, v -> c.unloadRadius = v);
                 slider(x2, y + 22, "Powrót", " min", "Po ilu minutach znów otworzyć tę samą skrzynię", 1, 30, c.chestCooldownMin, v -> c.chestCooldownMin = v);
             }
