@@ -1,0 +1,533 @@
+package pl.autokopanie;
+
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.tags.ItemTags;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
+
+/** Logika skryptu w osobnym wątku. Wszystko, co dotyka gry, idzie przez get()/run() na wątek klienta. */
+public class Miner {
+    private static final class Stop extends RuntimeException {}
+
+    private final Minecraft mc = Minecraft.getInstance();
+    private final Object lock = new Object();
+    private final Set<KeyMapping> held = ConcurrentHashMap.newKeySet();
+    private final Map<BlockPos, Long> cooldowns = new HashMap<>();
+    private volatile Thread thread;
+    private volatile boolean stopping;
+    private volatile long tick; // nie rośnie podczas pauzy
+    public volatile boolean paused;
+    public volatile String status = "";
+    public volatile int gained;
+    private long startedAt, lastFeed, lastFix, lastEc;
+
+    // ---------- sterowanie ----------
+    public boolean isRunning() { return thread != null; }
+
+    public void toggle() { if (isRunning()) stop(); else start(); }
+
+    public void togglePause() { if (isRunning()) paused = !paused; }
+
+    public void stop() { stopping = true; }
+
+    public void start() {
+        if (isRunning() || mc.player == null) return;
+        stopping = false;
+        paused = false;
+        gained = 0;
+        startedAt = System.currentTimeMillis();
+        lastFeed = lastFix = lastEc = -10_000;
+        Thread t = new Thread(this::script, "autokopanie");
+        t.setDaemon(true);
+        thread = t;
+        t.start();
+    }
+
+    public String time() {
+        long s = (System.currentTimeMillis() - startedAt) / 1000;
+        return String.format("%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
+    }
+
+    private boolean blocked() { return paused || mc.gui.screen() instanceof MinerScreen; }
+
+    public void applyKeys() {
+        if (isRunning()) held.forEach(k -> k.setDown(!blocked() && !stopping));
+    }
+
+    public void onTick() {
+        if (mc.player == null) stopping = true;
+        synchronized (lock) {
+            if (!blocked()) tick++;
+            lock.notifyAll();
+        }
+    }
+
+    // ---------- narzędzia ----------
+    private <T> T get(Supplier<T> s) {
+        if (stopping) throw new Stop();
+        return CompletableFuture.supplyAsync(s, mc).join();
+    }
+
+    private void run(Runnable r) {
+        get(() -> { r.run(); return null; });
+    }
+
+    private void waitTicks(int n) {
+        long target = tick + n;
+        synchronized (lock) {
+            while (tick < target) {
+                if (stopping) throw new Stop();
+                try { lock.wait(100); } catch (InterruptedException e) { throw new Stop(); }
+            }
+        }
+        if (stopping) throw new Stop();
+    }
+
+    private void key(KeyMapping k, boolean down) {
+        if (down) held.add(k); else held.remove(k);
+        run(() -> k.setDown(down));
+    }
+
+    private void releaseKeys() {
+        held.forEach(k -> k.setDown(false));
+        held.clear();
+    }
+
+    private void say(String msg) {
+        mc.execute(() -> {
+            if (mc.player != null) mc.player.sendSystemMessage(Component.literal("§6[AutoKopanie] §f" + msg));
+        });
+    }
+
+    private void command(String cmd, int wait) {
+        run(() -> mc.player.connection.sendCommand(cmd));
+        waitTicks(wait);
+    }
+
+    private LocalPlayer player() { return mc.player; }
+
+    private BlockPos feet() {
+        return get(() -> BlockPos.containing(player().getX(), player().getY() + 0.01, player().getZ()));
+    }
+
+    private BlockState state(BlockPos p) { return get(() -> mc.level.getBlockState(p)); }
+
+    private boolean solid(BlockPos p) {
+        BlockState s = state(p);
+        return !s.isAir() && !(s.getBlock() instanceof LiquidBlock);
+    }
+
+    private boolean lava(BlockPos p) {
+        if (!state(p).getFluidState().is(FluidTags.LAVA)) return false;
+        say("§cSTOP: lawa na " + p.toShortString());
+        return true;
+    }
+
+    // ---------- kamera ----------
+    private void turn(float yaw, float pitch, float speed) {
+        run(() -> {
+            LocalPlayer p = player();
+            p.setYRot(p.getYRot() + net.minecraft.util.Mth.wrapDegrees(yaw - p.getYRot()) * speed);
+            p.setXRot(p.getXRot() + (pitch - p.getXRot()) * speed);
+        });
+    }
+
+    private float yawTo(double x, double z) {
+        return get(() -> (float) Math.toDegrees(Math.atan2(-(x - player().getX()), z - player().getZ())));
+    }
+
+    private void lookAt(BlockPos pos, float speed) {
+        Vec3 d = get(() -> Vec3.atCenterOf(pos).subtract(player().getEyePosition()));
+        float yaw = (float) Math.toDegrees(Math.atan2(-d.x, d.z));
+        float pitch = (float) Math.toDegrees(Math.atan2(-d.y, Math.hypot(d.x, d.z)));
+        turn(yaw, pitch, speed);
+    }
+
+    // ---------- główny przebieg ----------
+    private void script() {
+        try {
+            if (AutoKopanie.config.tunnel) tunnel();
+            macro1();
+            macro2();
+        } catch (Stop ignored) {
+        } catch (Exception e) {
+            e.printStackTrace();
+            say("§cBłąd: " + e);
+        } finally {
+            mc.execute(() -> {
+                releaseKeys();
+                thread = null;
+                say("Wyłączone");
+            });
+        }
+    }
+
+    // ---------- etap 1: zejście i tunel 2x2 ----------
+    private boolean mine(BlockPos pos) {
+        if (!solid(pos)) return true;
+        if (lava(pos)) throw new Stop();
+        for (int i = 0; i < 2; i++) { lookAt(pos, 0.34f); waitTicks(1); }
+        key(mc.options.keyAttack, true);
+        for (int t = 0; t < 120 && solid(pos); t++) {
+            if (lava(pos)) throw new Stop();
+            lookAt(pos, 0.34f);
+            waitTicks(1);
+        }
+        key(mc.options.keyAttack, false);
+        return !solid(pos);
+    }
+
+    private void tunnel() {
+        Config c = AutoKopanie.config;
+        Direction dir = get(() -> player().getDirection());
+        Direction side = dir.getCounterClockWise(); // w lewo od osi
+        float yaw = dir.toYRot();
+
+        status = "Zejście";
+        BlockPos start = feet();
+        int goal = start.getY() - c.dropDepth;
+        key(mc.options.keyShift, true);
+        for (int guard = 0; guard < c.dropDepth * 4 && feet().getY() > goal; guard++) {
+            BlockPos below = new BlockPos(start.getX(), feet().getY() - 1, start.getZ());
+            if (lava(below)) throw new Stop();
+            mine(below);
+            waitTicks(2);
+        }
+        key(mc.options.keyShift, false);
+
+        status = "Tunel";
+        BlockPos anchor = feet();
+        for (int i = 0; i < c.corridor; i++) {
+            BlockPos axis = anchor.relative(dir, i);
+            BlockPos left = axis.relative(side);
+            BlockPos[] slice = { left, left.above(), axis.above(), axis };
+            for (int attempt = 0; attempt < 3; attempt++) {
+                boolean clear = true;
+                for (BlockPos b : slice) clear &= mine(b);
+                if (clear) break;
+            }
+            if (i + 1 < c.corridor) stepTo(axis, yaw);
+        }
+        key(mc.options.keyUp, true);
+        for (int i = 0; i < 5; i++) { turn(yaw, 0, 0.5f); waitTicks(1); }
+        key(mc.options.keyUp, false);
+    }
+
+    private void stepTo(BlockPos p, float yawAfter) {
+        double x = p.getX() + 0.5, z = p.getZ() + 0.5;
+        key(mc.options.keyUp, true);
+        for (int i = 0; i < 12; i++) {
+            if (get(() -> Math.hypot(x - player().getX(), z - player().getZ())) <= 0.35) break;
+            turn(yawTo(x, z), 0, 0.45f);
+            waitTicks(1);
+        }
+        key(mc.options.keyUp, false);
+        for (int i = 0; i < 3; i++) { turn(yawAfter, 0, 0.5f); waitTicks(1); }
+    }
+
+    // ---------- etap 2: pasy w bok, aż przestaną wpadać przedmioty ----------
+    private long lastGain;
+    private int lastCount;
+    private boolean depleted;
+
+    private void warmup() {
+        key(mc.options.keyAttack, true);
+        waitTicks(30);
+    }
+
+    private void trackGain() {
+        int now = count();
+        if (now > lastCount) { gained += now - lastCount; lastGain = tick; }
+        lastCount = now;
+    }
+
+    private boolean hold1(KeyMapping k, int ticks) {
+        key(k, true);
+        for (int i = 0; i < ticks && !depleted; i++) {
+            vitals();
+            if (i % 10 == 0) storeIfFull();
+            key(k, true);
+            turn(180, 15, 1);
+            trackGain();
+            if (tick - lastGain >= 18) depleted = true; // 900 ms bez przyrostu
+            waitTicks(1);
+        }
+        key(k, false);
+        return !depleted;
+    }
+
+    private void macro1() {
+        status = "Kopanie (etap 1)";
+        depleted = false;
+        turn(180, 15, 1);
+        waitTicks(20);
+        warmup();
+        lastCount = count();
+        lastGain = tick;
+        KeyMapping side = mc.options.keyLeft;
+        while (hold1(side, AutoKopanie.config.sideTicks)) {
+            key(mc.options.keyUp, true);
+            waitTicks(6);
+            key(mc.options.keyUp, false);
+            waitTicks(4);
+            lastGain = tick;
+            side = side == mc.options.keyLeft ? mc.options.keyRight : mc.options.keyLeft;
+        }
+        status = "Idę do rogu";
+        releaseKeys0();
+        walkUntilWall(180);
+        walkUntilWall(90);
+    }
+
+    private void releaseKeys0() { run(this::releaseKeys); }
+
+    private void walkUntilWall(float yaw) {
+        turn(yaw, 0, 1);
+        waitTicks(2);
+        key(mc.options.keyUp, true);
+        Vec3 last = get(() -> player().position());
+        for (int i = 0, stuck = 0; i < 200 && stuck < 8; i++) {
+            turn(yaw, 0, 1);
+            waitTicks(1);
+            Vec3 now = get(() -> player().position());
+            stuck = Math.abs(now.x - last.x) + Math.abs(now.z - last.z) < 0.02 ? stuck + 1 : 0;
+            last = now;
+        }
+        key(mc.options.keyUp, false);
+        waitTicks(3);
+    }
+
+    // ---------- etap 3: kopanie w górę (yaw -90) ----------
+    private void macro2() {
+        status = "Kopanie (etap 2)";
+        turn(-90, -90, 1);
+        warmup();
+        lastCount = count();
+        KeyMapping k = mc.options.keyUp;
+        while (true) {
+            key(k, true);
+            for (int i = 0; i < AutoKopanie.config.lineTicks; i++) {
+                vitals();
+                if (i % 10 == 0) storeIfFull();
+                key(k, true);
+                turn(-90, -90, 1);
+                trackGain();
+                waitTicks(1);
+            }
+            key(k, false);
+            stepRight();
+            k = k == mc.options.keyUp ? mc.options.keyDown : mc.options.keyUp;
+        }
+    }
+
+    private void stepRight() {
+        // przy yaw -90 "prawo" to +Z
+        double target = feet().getZ() + 1.5;
+        key(mc.options.keyRight, true);
+        for (int i = 0; i < 6 && get(() -> player().getZ()) < target - 0.5; i++) waitTicks(1);
+        key(mc.options.keyRight, false);
+        for (int i = 0; i < 4; i++) {
+            double off = target - get(() -> player().getZ());
+            if (Math.abs(off) <= 0.16) break;
+            KeyMapping nudge = off > 0 ? mc.options.keyRight : mc.options.keyLeft;
+            key(nudge, true);
+            waitTicks(1);
+            key(nudge, false);
+            waitTicks(1);
+        }
+    }
+
+    // ---------- głód i kilof ----------
+    private void vitals() {
+        Config c = AutoKopanie.config;
+        double limit = c.threshold / 100.0;
+        boolean feed = c.feed && tick - lastFeed >= 100
+                && get(() -> player().getFoodData().getFoodLevel()) / 20.0 < limit;
+        boolean fix = c.fix && tick - lastFix >= 100 && get(() -> player().getInventory().getNonEquipmentItems()
+                .stream().anyMatch(s -> s.is(ItemTags.PICKAXES) && s.isDamageableItem()
+                        && (s.getMaxDamage() - s.getDamageValue()) < s.getMaxDamage() * limit));
+        if (!feed && !fix) return;
+        key(mc.options.keyAttack, false);
+        if (feed) { lastFeed = tick; command(c.cmdFeed, 6); }
+        if (fix) { lastFix = tick; command(c.cmdFix, 6); }
+        warmup();
+        lastGain = tick;
+    }
+
+    // ---------- ekwipunek, ender chest, skrzynie ----------
+    private static boolean isTarget(ItemStack s) {
+        return !s.isEmpty() && BuiltInRegistries.ITEM.getKey(s.getItem()).toString().equals(AutoKopanie.config.item);
+    }
+
+    private int count() {
+        return get(() -> player().getInventory().getNonEquipmentItems().stream()
+                .filter(Miner::isTarget).mapToInt(ItemStack::getCount).sum());
+    }
+
+    private boolean inventoryFull() {
+        return get(() -> player().getInventory().getNonEquipmentItems().stream().noneMatch(ItemStack::isEmpty)) && count() > 0;
+    }
+
+    private AbstractContainerMenu waitContainer(int max) {
+        for (int i = 0; i < max; i++) {
+            AbstractContainerMenu m = get(() -> player().containerMenu == player().inventoryMenu ? null : player().containerMenu);
+            if (m != null) { waitTicks(4); return m; }
+            waitTicks(1);
+        }
+        return null;
+    }
+
+    private void close() {
+        waitTicks(4);
+        run(() -> player().closeContainer());
+        waitTicks(8);
+    }
+
+    /** Shift+klik na slotach z przedmiotem w zakresie [from, to). */
+    private void quickMove(AbstractContainerMenu m, int from, int to) {
+        for (int i = from; i < to; i++) {
+            int slot = i;
+            if (!get(() -> isTarget(m.getSlot(slot).getItem()))) continue;
+            run(() -> mc.gameMode.handleContainerInput(m.containerId, slot, 0, ContainerInput.QUICK_MOVE, player()));
+            waitTicks(2);
+        }
+    }
+
+    private void storeIfFull() {
+        Config c = AutoKopanie.config;
+        if (!c.enderChest || tick - lastEc < 120 || !inventoryFull()) return;
+        lastEc = tick;
+        releaseKeys0();
+        waitTicks(6);
+        command(c.cmdEc, 0);
+        AbstractContainerMenu m = waitContainer(60);
+        if (m == null) { say("Nie udało się otworzyć ender chesta"); warmup(); return; }
+        int playerStart = get(() -> m.slots.size()) - 36;
+        int before = count();
+        quickMove(m, playerStart, playerStart + 36);
+        boolean nothingMoved = count() >= before;
+        close();
+        if (nothingMoved || inventoryFull()) goUnload();
+        warmup();
+        lastCount = count();
+        lastGain = tick;
+    }
+
+    private void goUnload() {
+        Config c = AutoKopanie.config;
+        if (!c.unload) { say("Ekwipunek i ender chest pełne"); throw new Stop(); }
+        String previous = status;
+        status = "Rozładunek";
+        float yaw = get(() -> player().getYRot()), pitch = get(() -> player().getXRot());
+        waitTicks(20);
+        command(c.cmdSetHome, 40);
+        command(c.cmdPlot, 20);
+        unloadToChests();
+        waitTicks(25);
+        command(c.cmdHome, 100);
+        command(c.cmdDelHome, 25);
+        turn(yaw, pitch, 1);
+        status = previous;
+    }
+
+    private List<BlockPos> findChests() {
+        return get(() -> {
+            BlockPos o = player().blockPosition();
+            List<BlockPos> found = new ArrayList<>();
+            for (BlockPos p : BlockPos.betweenClosed(o.offset(-10, 0, -10), o.offset(10, 3, 10))) {
+                String id = BuiltInRegistries.BLOCK.getKey(mc.level.getBlockState(p).getBlock()).toString();
+                if (id.equals(AutoKopanie.config.chestBlock)) found.add(p.immutable());
+            }
+            found.sort(Comparator.comparingDouble(p -> p.distSqr(o)));
+            return found;
+        });
+    }
+
+    private void unloadToChests() {
+        waitTicks(15);
+        List<BlockPos> chests = findChests();
+        if (chests.isEmpty()) { say("Brak skrzyń " + AutoKopanie.config.chestBlock); return; }
+        boolean triedEc = false;
+        int opens = 0;
+        for (BlockPos chest : chests) {
+            if (opens >= 120) break;
+            if (System.currentTimeMillis() - cooldowns.getOrDefault(chest, 0L) < 600_000) continue;
+            if (count() == 0) {
+                if (triedEc || !pullFromEnderChest()) break;
+                triedEc = true;
+            }
+            opens++;
+            walkTo(chest);
+            for (int i = 0; i < 7; i++) { lookAt(chest, 0.3f); waitTicks(1); }
+            run(() -> mc.gameMode.useItemOn(player(), InteractionHand.MAIN_HAND,
+                    new BlockHitResult(Vec3.atCenterOf(chest), Direction.UP, chest, false)));
+            AbstractContainerMenu m = waitContainer(40);
+            if (m != null) {
+                int playerStart = get(() -> m.slots.size()) - 36;
+                int before = count();
+                quickMove(m, playerStart, playerStart + 36);
+                if (count() < before) triedEc = false;
+                close();
+            }
+            // cooldown także dla sąsiednich połówek podwójnej skrzyni
+            long now = System.currentTimeMillis();
+            cooldowns.put(chest, now);
+            for (Direction d : Direction.values()) cooldowns.put(chest.relative(d), now);
+        }
+    }
+
+    private boolean pullFromEnderChest() {
+        command(AutoKopanie.config.cmdEc, 0);
+        AbstractContainerMenu m = waitContainer(60);
+        if (m == null) return false;
+        int playerStart = get(() -> m.slots.size()) - 36;
+        quickMove(m, 0, playerStart);
+        close();
+        return count() > 0;
+    }
+
+    private void walkTo(BlockPos p) {
+        double x = p.getX() + 0.5, z = p.getZ() + 0.5;
+        Vec3 last = get(() -> player().position());
+        for (int i = 0, stuck = 0, dodges = 0; i < 95; i++) {
+            Vec3 now = get(() -> player().position());
+            if (Math.hypot(x - now.x, z - now.z) <= 2) break;
+            stuck = i > 0 && now.distanceTo(last) < 0.02 ? stuck + 1 : 0;
+            last = now;
+            if (stuck >= 6) {
+                if (dodges++ >= 3) break;
+                KeyMapping side = dodges % 2 == 0 ? mc.options.keyLeft : mc.options.keyRight;
+                key(mc.options.keyUp, false);
+                key(side, true);
+                key(mc.options.keyJump, true);
+                waitTicks(6);
+                key(mc.options.keyJump, false);
+                key(side, false);
+                stuck = 0;
+            }
+            turn(yawTo(x, z), 0, 0.32f);
+            key(mc.options.keyUp, true);
+            waitTicks(1);
+        }
+        key(mc.options.keyUp, false);
+        waitTicks(2);
+    }
+}
