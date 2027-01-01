@@ -1,20 +1,10 @@
 {
   "schemaVersion": 1,
-  "id": "autokopanie",
+  "id": "wyrobisko",
   "version": "${version}",
-  "name": "Sztolnia",
+  "name": "Wyrobisko",
+  "description": "Wykopuje prostopadłościan o wybranych wymiarach.",
   "environment": "client",
-  "entrypoints": {
-    "client": [
-      "pl.autokopanie.AutoKopanie"
-    ]
-  },
-  "depends": {
-    "fabricloader": ">=0.19.0",
-    "minecraft": "~26.2",
-    "fabric-api": "*",
-    "java": ">=25"
-  },
-  "description": "Minimalistyczne automatyczne kopanie sektorów.",
-  "icon": "assets/autokopanie/icon.png"
+  "entrypoints": { "client": ["pl.wyrobisko.Wyrobisko"] },
+  "depends": { "fabricloader": ">=0.19.0", "minecraft": "~26.2", "fabric-api": "*", "java": ">=25" }
 }
